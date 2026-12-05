@@ -18,6 +18,7 @@ from datetime import date, datetime, timezone
 import httpx
 from dotenv import load_dotenv
 
+from .env import get_env
 from ..storage.database import SessionLocal
 from ..storage.raw_models import RawRecAvailability, RawRecCampsite, RawRecFacility
 
@@ -95,6 +96,11 @@ def ingest_facilities(client: httpx.Client, db, states: list[str], limit: int | 
             if not records:
                 break
 
+            # One raw row per facility: drop the old rows for this page in the same transaction.
+            db.query(RawRecFacility).filter(
+                RawRecFacility.facility_id.in_([r["FacilityID"] for r in records])
+            ).delete(synchronize_session=False)
+
             for rec in records:
                 db.add(RawRecFacility(facility_id=rec["FacilityID"], payload=rec))
                 facility_ids.append(rec["FacilityID"])
@@ -142,6 +148,8 @@ def ingest_campsites(client: httpx.Client, db, facility_id: str) -> None:
         time.sleep(0.3)
 
     if all_sites:
+        # One raw row per facility: replace the old one in the same transaction.
+        db.query(RawRecCampsite).filter_by(facility_id=facility_id).delete(synchronize_session=False)
         db.add(RawRecCampsite(facility_id=facility_id, payload=all_sites))
         db.commit()
         log.info("Stored %d campsites facility=%s", len(all_sites), facility_id)
@@ -181,6 +189,10 @@ def ingest_availability(client: httpx.Client, db, facility_id: str, months_ahead
                 f"{AVAIL_URL}/{facility_id}/month",
                 params={"start_date": start_str},
             )
+            # One raw row per (facility, month): replace the old one in the same transaction.
+            db.query(RawRecAvailability).filter_by(
+                facility_id=facility_id, month=month
+            ).delete(synchronize_session=False)
             db.add(RawRecAvailability(
                 facility_id=facility_id,
                 month=month,
@@ -191,6 +203,11 @@ def ingest_availability(client: httpx.Client, db, facility_id: str, months_ahead
             # 404 = facility has no availability (day-use only, etc.) — skip quietly
             if exc.response.status_code == 404:
                 log.info("No availability for facility=%s (404)", facility_id)
+                # Mark it as checked so day-use-only facilities do not stay at the
+                # front of the stalest-first queue forever.
+                if cg is not None:
+                    cg.availability_fetched_at = datetime.now(timezone.utc)
+                    db.commit()
                 return
             log.warning("Availability fetch failed facility=%s month=%s: %s", facility_id, month, exc)
 
@@ -217,7 +234,7 @@ def run(
         limit: max facilities to ingest (for testing)
         availability_only: if True, skip campsite metadata fetch (daily sync mode)
     """
-    api_key = os.environ["RECREATION_GOV_API_KEY"]
+    api_key = get_env("RECREATION_GOV_API_KEY")
 
     # Resolve states from regions unless explicitly overridden
     if states is None:

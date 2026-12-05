@@ -1,90 +1,145 @@
 """
 Prefect flow wrapping NOAA forecast ingestion.
 
-In the full pipeline, coordinates are read from the campgrounds table
-(populated by the transform layer on prior runs) rather than hardcoded.
-This means on the very first run the table is empty and NOAA skips gracefully;
-the transform's noaa_bootstrap step handles initial grid resolution.
+The campgrounds table already stores each campground's NOAA grid and forecast
+URL (resolved once by the transform's noaa_bootstrap step). This flow therefore
+skips the Points API entirely: it fetches each distinct grid forecast once, skips
+grids fetched recently, and uses a bounded worker pool.
 
 Run standalone:
-    python -m src.flows.noaa
+    python -m src.flows.noaa [--region southeast]
 """
+import argparse
 import logging
-import os
+from datetime import datetime, timedelta, timezone
 
 import httpx
 from dotenv import load_dotenv
 from prefect import flow, task
 from sqlalchemy import text
 
-from ..ingestion.noaa import ingest_forecast
+from ..ingestion.env import get_env, get_int_env
+from ..ingestion.noaa import fetch_forecast_payload, store_forecast
 from ..storage.database import SessionLocal
+from .pool import run_bounded
 
 load_dotenv()
 
 log = logging.getLogger(__name__)
 
+DEFAULT_WORKERS = 6
+MIN_AGE_HOURS = 6
 
-@task(name="noaa-load-coords", retries=2, retry_delay_seconds=30)
-def load_coords_from_db() -> list[tuple[str, str]]:
-    """
-    Query the campgrounds table for all rows that have a PostGIS location
-    and return (lat, lon) string pairs suitable for the NOAA Points API.
 
-    Returns an empty list when no campgrounds are present (e.g. first run
-    before the transform has populated the unified model).
+@task(name="noaa-load-grids", retries=2, retry_delay_seconds=30)
+def load_grids(region: str | None = None) -> dict[str, str]:
     """
+    Return {grid_id: forecast_url} for the campgrounds in `region` (all regions
+    when None). Campgrounds sharing a grid collapse into a single entry.
+    """
+    sql = (
+        "SELECT noaa_grid_id, MIN(noaa_forecast_url) FROM campgrounds "
+        "WHERE noaa_grid_id IS NOT NULL AND noaa_forecast_url IS NOT NULL"
+    )
+    params: dict = {}
+    if region:
+        sql += " AND region_id = :region"
+        params["region"] = region
+    sql += " GROUP BY noaa_grid_id ORDER BY noaa_grid_id"
+    with SessionLocal() as db:
+        rows = db.execute(text(sql), params).fetchall()
+    grids = {row[0]: row[1] for row in rows}
+    log.info("Loaded %d distinct NOAA grids (region=%s)", len(grids), region or "all")
+    return grids
+
+
+def select_stale_grids(
+    grids: dict[str, str],
+    last_fetched: dict[str, datetime],
+    now: datetime,
+    min_age_hours: float = MIN_AGE_HOURS,
+) -> dict[str, str]:
+    """Drop grids whose forecast was fetched less than `min_age_hours` ago."""
+    cutoff = now - timedelta(hours=min_age_hours)
+    return {
+        grid_id: url
+        for grid_id, url in grids.items()
+        if last_fetched.get(grid_id) is None or last_fetched[grid_id] < cutoff
+    }
+
+
+@task(name="noaa-last-fetched")
+def load_last_fetched() -> dict[str, datetime]:
     with SessionLocal() as db:
         rows = db.execute(
+            # Raw rows are deleted once transformed, so read the campground timestamp instead.
             text(
-                "SELECT ST_Y(location::geometry), ST_X(location::geometry) "
-                "FROM campgrounds WHERE location IS NOT NULL"
+                "SELECT noaa_grid_id, MAX(weather_fetched_at) FROM campgrounds "
+                "WHERE noaa_grid_id IS NOT NULL GROUP BY noaa_grid_id"
             )
         ).fetchall()
-
-    coords = [(str(row[0]), str(row[1])) for row in rows]
-    log.info("Loaded %d campground coordinates from DB", len(coords))
-    return coords
+    return {row[0]: row[1] for row in rows}
 
 
-@task(name="noaa-fetch-forecast", retries=2, retry_delay_seconds=30)
-def fetch_forecast(lat: str, lon: str) -> None:
-    """Fetch and store the NOAA 7-day forecast for a single coordinate pair."""
-    ua = os.getenv("NOAA_USER_AGENT", "campscout")
-    with (
-        httpx.Client(
-            headers={"User-Agent": ua, "Accept": "application/geo+json"},
-            timeout=15,
-        ) as client,
-        SessionLocal() as db,
-    ):
-        grid_id = ingest_forecast(client, db, lat, lon)
-        if grid_id is None:
-            log.warning("Skipped lat=%s lon=%s — NOAA unavailable (stale)", lat, lon)
+def _fetch_one(client: httpx.Client, grid_id: str, forecast_url: str) -> None:
+    payload = fetch_forecast_payload(client, forecast_url)
+    with SessionLocal() as db:
+        store_forecast(db, grid_id, payload)
+        db.execute(
+            text(
+                "UPDATE campgrounds SET weather_fetched_at = now(), weather_stale = false "
+                "WHERE noaa_grid_id = :g"
+            ),
+            {"g": grid_id},
+        )
+        db.commit()
+
+
+@task(name="noaa-fetch-grids")
+def fetch_grids(grids: dict[str, str], workers: int) -> tuple[int, int]:
+    """Fetch every grid in `grids`; returns (succeeded, failed). One failure never stops the rest."""
+    ua = get_env("NOAA_USER_AGENT", "campscout")
+    with httpx.Client(
+        headers={"User-Agent": ua, "Accept": "application/geo+json"},
+        timeout=15,
+        follow_redirects=True,
+    ) as client:
+        result = run_bounded(
+            list(grids.items()),
+            lambda item: _fetch_one(client, item[0], item[1]),
+            workers=workers,
+        )
+    for (grid_id, _), exc in result.failed:
+        log.warning("NOAA forecast failed grid=%s: %s", grid_id, exc)
+    return len(result.succeeded), len(result.failed)
 
 
 @flow(name="noaa-ingest")
-def noaa_flow() -> None:
+def noaa_flow(region: str | None = None) -> None:
     """
-    Refresh NOAA forecasts for all campgrounds with a known location.
+    Refresh NOAA forecasts for the campgrounds in `region` (all when None).
 
-    Coordinates come from the campgrounds table (not hardcoded).
-    Per-coordinate failures are non-fatal — ingest_forecast already
-    handles them gracefully and returns None on failure.
+    Grids with a forecast newer than 6 hours are skipped. Failures are
+    non-fatal: the campground keeps its last forecast and the transform marks
+    it stale.
     """
-    coords = load_coords_from_db()
-    if not coords:
-        log.warning("No campground coordinates found in DB — NOAA ingest skipped")
+    grids = load_grids(region)
+    if not grids:
+        log.warning("No NOAA grids found in DB — NOAA ingest skipped")
         return
 
-    for lat, lon in coords:
-        try:
-            fetch_forecast(lat, lon)
-        except Exception as exc:
-            # A single coordinate failing must not stop the rest.
-            log.error("NOAA ingest failed lat=%s lon=%s: %s", lat, lon, exc)
+    stale = select_stale_grids(grids, load_last_fetched(), datetime.now(timezone.utc))
+    log.info("%d of %d grids need a refresh", len(stale), len(grids))
+    if not stale:
+        return
+
+    workers = get_int_env("NOAA_WORKERS", DEFAULT_WORKERS)
+    ok, failed = fetch_grids(stale, workers)
+    log.info("NOAA grids fetched: %d ok, %d failed", ok, failed)
 
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    noaa_flow()
+    parser = argparse.ArgumentParser(description="Refresh NOAA forecasts.")
+    parser.add_argument("--region", default=None)
+    noaa_flow(parser.parse_args().region)

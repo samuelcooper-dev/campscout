@@ -268,7 +268,7 @@ function SearchCenterWatcher({ regionData, shape, onOutside }) {
 }
 
 // Main component
-export function MapView({ campgrounds, dataAsOf, onBboxChange, regionData }) {
+export function MapView({ campgrounds, syncStatus, onBboxChange, regionData }) {
   const { selectedId, setSelectedId } = useApp()
   const { shape, ready, failed } = useRegionShape(regionData)
   const [notice, setNotice] = useState('')
@@ -371,7 +371,7 @@ export function MapView({ campgrounds, dataAsOf, onBboxChange, regionData }) {
       </div>
 
       <MapLegend />
-      <FreshnessBadge dataAsOf={dataAsOf} />
+      <FreshnessBadge status={syncStatus} />
     </div>
   )
 }

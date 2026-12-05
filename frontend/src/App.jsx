@@ -7,6 +7,7 @@ import { DetailPanelNew as DetailPanel } from './components/DetailPanel/DetailPa
 import { HomePageNew as HomePage } from './components/HomePage/HomePageNew.jsx'
 import { ErrorBoundary } from './components/shared/ErrorBoundary.jsx'
 import { useCampgrounds } from './hooks/useCampgrounds.js'
+import { useSyncStatus } from './hooks/useSyncStatus.js'
 import { ChevronIcon, FilterIcon } from './components/shared/Icons.jsx'
 import { fetchRegions } from './api/client.js'
 import { isRegionEnabled } from './config/demo.js'
@@ -85,7 +86,8 @@ function Dashboard({ regionData, allRegions }) {
   const [bbox, setBbox] = useState(null)
   const [filterOpen, setFilterOpen] = useState(false)
   const { filters, selectedRegion, setSelectedRegion, selectedId } = useApp()
-  const { campgrounds, dataAsOf, loading } = useCampgrounds(bbox, filters, selectedRegion)
+  const { campgrounds, loading } = useCampgrounds(bbox, filters, selectedRegion)
+  const syncStatus = useSyncStatus()
 
   // Close filter sheet when a campground is selected on mobile
   const prevSelectedId = useRef(null)
@@ -113,7 +115,7 @@ function Dashboard({ regionData, allRegions }) {
         <ErrorBoundary fallbackMessage="Unable to load map. Please check your connection and refresh.">
           <MapView
             campgrounds={campgrounds}
-            dataAsOf={dataAsOf}
+            syncStatus={syncStatus}
             onBboxChange={setBbox}
             regionData={regionData}
           />

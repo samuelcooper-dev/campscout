@@ -9,8 +9,7 @@ Investigated using Playwright browser automation on 2026-08-25.
 **Findings:**
 - FreshnessBadge component correctly calculates time since last update
 - Component logic in `frontend/src/components/MapView/FreshnessBadge.jsx` is working correctly
-- The `dataAsOf` timestamp comes from the API's `data_as_of` field in `/api/campgrounds` response
-- This field is calculated from `max(campground.updated_at)` in `src/api/routes/campgrounds.py:126-128`
+- This described the old behaviour, now replaced: the label read `data_as_of` from `/api/campgrounds`, calculated from `max(campground.updated_at)`. That is misleading, because the metadata transform touches `updated_at`. The label now reads `GET /api/status`, the last successful daily sync from `pipeline_runs` (see `docs/DATA_STALENESS_REPORT.md`)
 
 **Root Cause:**
 The campground data hasn't been refreshed in 4 days. This is a **data pipeline issue**, not a UI bug.

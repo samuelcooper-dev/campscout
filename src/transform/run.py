@@ -12,15 +12,20 @@ Steps run in order:
   8. tags             — extract wildlife/terrain tags
   8.5. prune_stale    — delete past-date availability + weather rows
 
+Every step takes `region` (only touch that region's campgrounds) and `since`
+(only read raw rows fetched at or after that time). Both default to None, which
+means "everything" — used by the weekly national run and for reprocessing.
+
 Run standalone:
     python -m src.transform.run
     python -m src.transform.run --steps campgrounds campsites   # subset
+    python -m src.transform.run --region southeast --since 2026-12-05T00:00:00+00:00
 """
 import argparse
 import logging
-import os
 import time
 from datetime import date, datetime, timezone
+from typing import Iterable
 
 import httpx
 from dotenv import load_dotenv
@@ -28,6 +33,8 @@ from sqlalchemy import text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
+from ..ingestion.env import get_env
+from ..ingestion.noaa import store_forecast
 from ..models.amenity_flags import AmenityFlag, dict_to_flags
 from ..storage.database import SessionLocal
 from ..storage.models import (
@@ -74,26 +81,69 @@ for _rid, _states in _REGION_STATES.items():
 
 
 # ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+def _chunks(items: list, size: int) -> Iterable[list]:
+    for i in range(0, len(items), size):
+        yield items[i:i + size]
+
+
+def _raw_query(db: Session, model, since: datetime | None):
+    """Raw rows of `model`, oldest first so that later rows win when applied in order."""
+    q = db.query(model)
+    if since is not None:
+        q = q.filter(model.fetched_at >= since)
+    return q.order_by(model.fetched_at.asc(), model.id.asc())
+
+
+def _delete_raw(db: Session, model, ids: Iterable[int]) -> None:
+    """Delete raw rows that have been transformed; the raw layer only holds unprocessed data."""
+    ids = list(ids)
+    for chunk in _chunks(ids, 1000):
+        db.query(model).filter(model.id.in_(chunk)).delete(synchronize_session=False)
+    db.commit()
+    if ids:
+        log.info("Deleted %d transformed rows from %s", len(ids), model.__tablename__)
+
+
+def _region_of_facility(payload: dict) -> str | None:
+    addrs = payload.get("FACILITYADDRESS") or []
+    state = addrs[0].get("AddressStateCode") if addrs else None
+    return _REGION_BY_STATE.get(state.upper()) if state else None
+
+
+# ---------------------------------------------------------------------------
 # Step 1: campgrounds
 # ---------------------------------------------------------------------------
 
-def transform_campgrounds(db: Session) -> None:
+def transform_campgrounds(db: Session, region: str | None = None, since: datetime | None = None) -> None:
     """Populate campgrounds from raw_rec_facilities."""
-    rows = db.query(RawRecFacility).all()
-    log.info("Processing %d raw facilities", len(rows))
+    rows = _raw_query(db, RawRecFacility, since).all()
+    log.info("Processing %d raw facilities (region=%s)", len(rows), region or "all")
+    if not rows:
+        return
 
+    existing = {cg.rec_facility_id: cg for cg in db.query(Campground).all()}
+
+    # Rows are oldest first; walk newest first and keep the first one seen per facility.
     seen_fids: set[str] = set()
-    for row in rows:
+    consumed: list[int] = []
+    for row in reversed(rows):
         f = row.payload
         fid = f["FacilityID"]
+        if region and _region_of_facility(f) != region:
+            continue
+        consumed.append(row.id)
         if fid in seen_fids:
             continue
         seen_fids.add(fid)
 
-        cg = db.query(Campground).filter_by(rec_facility_id=fid).one_or_none()
+        cg = existing.get(fid)
         if cg is None:
             cg = Campground(rec_facility_id=fid)
             db.add(cg)
+            existing[fid] = cg
 
         cg.name = f.get("FacilityName", "")
         cg.description = strip_html(f.get("FacilityDescription") or "")
@@ -129,15 +179,16 @@ def transform_campgrounds(db: Session) -> None:
 
     db.commit()
     log.info("Campgrounds table: %d rows", db.query(Campground).count())
+    _delete_raw(db, RawRecFacility, consumed)
 
 
 # ---------------------------------------------------------------------------
 # Step 2: NPS link
 # ---------------------------------------------------------------------------
 
-def transform_nps_link(db: Session) -> None:
+def transform_nps_link(db: Session, region: str | None = None, since: datetime | None = None) -> None:
     """Enrich campgrounds with NPS data where we can resolve a match."""
-    rows = db.query(RawNpsCampground).all()
+    rows = _raw_query(db, RawNpsCampground, since).all()
     linked = 0
 
     for row in rows:
@@ -150,6 +201,8 @@ def transform_nps_link(db: Session) -> None:
         cg = db.query(Campground).filter_by(rec_facility_id=rec_id).one_or_none()
         if cg is None:
             log.debug("NPS linked to rec_id=%s but campground not in DB yet", rec_id)
+            continue
+        if region and cg.region_id != region:
             continue
 
         cg.nps_id = nps["id"]
@@ -185,19 +238,21 @@ def _noaa_get(client: httpx.Client, url: str) -> dict:
     raise RuntimeError(f"NOAA still failing: {url}")
 
 
-def transform_noaa_bootstrap(db: Session) -> None:
+def transform_noaa_bootstrap(db: Session, region: str | None = None, since: datetime | None = None) -> None:
     """
     For every campground without a noaa_grid_id, call the NOAA Points API
     to resolve its coordinates to a forecast grid, then store the forecast.
+    The grid is stored on the campground, so only new campgrounds cost anything.
     """
-    unbooted = (
-        db.query(Campground)
-        .filter(Campground.noaa_grid_id.is_(None), Campground.location.isnot(None))
-        .all()
-    )
+    q = db.query(Campground).filter(Campground.noaa_grid_id.is_(None), Campground.location.isnot(None))
+    if region:
+        q = q.filter(Campground.region_id == region)
+    unbooted = q.all()
     log.info("Bootstrapping NOAA for %d campgrounds", len(unbooted))
+    if not unbooted:
+        return
 
-    ua = os.getenv("NOAA_USER_AGENT", "campscout")
+    ua = get_env("NOAA_USER_AGENT", "campscout")
     with httpx.Client(
         headers={"User-Agent": ua, "Accept": "application/geo+json"},
         timeout=15,
@@ -227,14 +282,10 @@ def transform_noaa_bootstrap(db: Session) -> None:
             cg.noaa_forecast_url = props["forecast"]
             cg.weather_stale = False
 
-            # Fetch and store the forecast in the raw table
+            # Fetch and store the forecast in the raw table (one row per grid)
             try:
                 forecast = _noaa_get(client, props["forecast"])
-                from ..storage.raw_models import RawNoaaForecast
-                db.add(RawNoaaForecast(
-                    grid_id=cg.noaa_grid_id,
-                    payload=forecast["properties"],
-                ))
+                store_forecast(db, cg.noaa_grid_id, forecast["properties"])
                 cg.weather_fetched_at = datetime.now(timezone.utc)
             except Exception as exc:
                 log.warning("Forecast fetch failed grid=%s: %s — marking stale", cg.noaa_grid_id, exc)
@@ -249,22 +300,57 @@ def transform_noaa_bootstrap(db: Session) -> None:
 # Step 4: campsites
 # ---------------------------------------------------------------------------
 
-def transform_campsites(db: Session) -> None:
-    """Populate campsites from raw_rec_campsites."""
-    rows = db.query(RawRecCampsite).all()
-    log.info("Processing %d raw campsite payloads", len(rows))
+_RESERVE_TYPES = {
+    "Site-Specific":          "site_specific",
+    "First Come First Serve": "first_come",
+    "Lottery":                "lottery",
+    "Pass":                   "pass",
+}
 
+
+def transform_campsites(db: Session, region: str | None = None, since: datetime | None = None) -> None:
+    """Populate campsites from raw_rec_campsites."""
+    rows = _raw_query(db, RawRecCampsite, since).all()
+    log.info("Processing %d raw campsite payloads (region=%s)", len(rows), region or "all")
+    if not rows:
+        return
+
+    cg_by_fid = {
+        fid: (cid, rid)
+        for fid, cid, rid in db.query(Campground.rec_facility_id, Campground.id, Campground.region_id).all()
+    }
+
+    # Newest payload per facility wins. Rows we process (or can safely discard) are
+    # deleted at the end; rows of other regions are left for their own run.
+    latest: dict[str, RawRecCampsite] = {}
+    consumed: list[int] = []
     for row in rows:
-        cg = db.query(Campground).filter_by(rec_facility_id=row.facility_id).one_or_none()
-        if cg is None:
-            log.warning("No campground for facility_id=%s — skipping campsites", row.facility_id)
+        latest[row.facility_id] = row
+        found = cg_by_fid.get(row.facility_id)
+        if (found is None and region is None) or (found is not None and (not region or found[1] == region)):
+            consumed.append(row.id)
+
+    touched: set[int] = set()
+    for facility_id, row in latest.items():
+        found = cg_by_fid.get(facility_id)
+        if found is None:
+            log.warning("No campground for facility_id=%s — skipping campsites", facility_id)
+            continue
+        cg_id, cg_region = found
+        if region and cg_region != region:
             continue
 
+        existing = {
+            cs.rec_campsite_id: cs
+            for cs in db.query(Campsite).filter(Campsite.campground_id == cg_id).all()
+        }
         for site in row.payload:
             site_id = site["CampsiteID"]
-            cs = db.query(Campsite).filter_by(rec_campsite_id=site_id).one_or_none()
+            cs = existing.get(site_id)
             if cs is None:
-                cs = Campsite(rec_campsite_id=site_id, campground_id=cg.id)
+                cs = db.query(Campsite).filter_by(rec_campsite_id=site_id).one_or_none()
+            if cs is None:
+                cs = Campsite(rec_campsite_id=site_id, campground_id=cg_id)
                 db.add(cs)
 
             cs.name = site.get("CampsiteName")
@@ -274,13 +360,7 @@ def transform_campsites(db: Session) -> None:
             cs.is_reservable = site.get("CampsiteReservable", False)
 
             raw_rt = (site.get("CampsiteReserveType") or "").strip()
-            rt_map = {
-                "Site-Specific":        "site_specific",
-                "First Come First Serve": "first_come",
-                "Lottery":              "lottery",
-                "Pass":                 "pass",
-            }
-            cs.reserve_type = rt_map.get(raw_rt) or ("site_specific" if cs.is_reservable else "first_come")
+            cs.reserve_type = _RESERVE_TYPES.get(raw_rt) or ("site_specific" if cs.is_reservable else "first_come")
             cs.ada_accessible = site.get("CampsiteAccessible", False)
             cs.max_vehicle_length_ft = max_vehicle_length(site.get("PERMITTEDEQUIPMENT", []))
 
@@ -292,159 +372,192 @@ def transform_campsites(db: Session) -> None:
             cs.max_occupants = attrs["max_occupants"]
 
         db.commit()
+        touched.add(cg_id)
 
-    # Roll up electricity and pets from campsites to campground amenity_flags
-    for cg in db.query(Campground).all():
-        has_elec = db.query(Campsite).filter_by(campground_id=cg.id, has_electricity=True).first()
-        has_pets = db.query(Campsite).filter_by(campground_id=cg.id, pets_allowed=True).first()
-
-        flags = cg.amenity_flags or 0
-        if has_elec:
-            flags |= int(AmenityFlag.ELECTRICITY)
-        else:
-            flags &= ~int(AmenityFlag.ELECTRICITY)
-        if has_pets:
-            flags |= int(AmenityFlag.PETS_ALLOWED)
-        else:
-            flags &= ~int(AmenityFlag.PETS_ALLOWED)
-        cg.amenity_flags = flags
-
+    # Roll up electricity and pets from campsites to campground amenity_flags (set-based)
+    elec, pets = int(AmenityFlag.ELECTRICITY), int(AmenityFlag.PETS_ALLOWED)
+    for chunk in _chunks(sorted(touched), 500):
+        db.execute(
+            text(
+                "UPDATE campgrounds c SET amenity_flags = "
+                "  (COALESCE(c.amenity_flags, 0) & ~CAST(:elec AS integer) & ~CAST(:pets AS integer)) "
+                "  | CASE WHEN EXISTS (SELECT 1 FROM campsites s WHERE s.campground_id = c.id "
+                "                      AND s.has_electricity) THEN CAST(:elec AS integer) ELSE 0 END "
+                "  | CASE WHEN EXISTS (SELECT 1 FROM campsites s WHERE s.campground_id = c.id "
+                "                      AND s.pets_allowed) THEN CAST(:pets AS integer) ELSE 0 END "
+                "WHERE c.id = ANY(:ids)"
+            ),
+            {"elec": elec, "pets": pets, "ids": chunk},
+        )
     db.commit()
     log.info("Campsites table: %d rows", db.query(Campsite).count())
+    _delete_raw(db, RawRecCampsite, consumed)
 
 
 # ---------------------------------------------------------------------------
 # Step 5: availability (upsert model)
 # ---------------------------------------------------------------------------
 
-def transform_availability(db: Session, regions: list[str] | None = None) -> None:
+def transform_availability(
+    db: Session,
+    region: str | None = None,
+    since: datetime | None = None,
+    regions: list[str] | None = None,
+) -> None:
     """
     Populate availability_snapshots from raw_rec_availability.
     Uses upsert (ON CONFLICT DO UPDATE) — not append.
     Bulk-inserts in chunks to avoid per-row round-trips.
 
-    Only processes campsites whose campground belongs to `regions` (default: SE only).
-    This keeps the availability_snapshots table within Neon's 512 MB free-tier limit.
+    Only processes campsites whose campground belongs to the selected regions
+    (`region`, else `regions`, else Southeast only). This keeps the
+    availability_snapshots table within Neon's 512 MB free-tier limit.
     """
-    if regions is None:
+    if region:
+        regions = [region]
+    elif regions is None:
         regions = ["southeast"]
 
-    raw_rows = db.query(RawRecAvailability).all()
-    log.info("Processing %d raw availability rows (regions: %s)", len(raw_rows), regions)
-
-    # Only map campsites that belong to campgrounds in the allowed regions
-    se_campsite_ids: set[int] = {
-        cs.id
-        for cs in (
-            db.query(Campsite.id)
-            .join(Campground, Campsite.campground_id == Campground.id)
-            .filter(Campground.region_id.in_(regions))
-            .all()
-        )
-    }
-
-    # Build a lookup of rec_campsite_id → internal campsite.id (SE only)
+    # rec_campsite_id → internal campsite.id, for allowed regions only
     site_id_map: dict[str, int] = {
-        cs.rec_campsite_id: cs.id
-        for cs in db.query(Campsite.rec_campsite_id, Campsite.id).all()
-        if cs.id in se_campsite_ids
+        rec_id: cid
+        for rec_id, cid in db.query(Campsite.rec_campsite_id, Campsite.id)
+        .join(Campground, Campsite.campground_id == Campground.id)
+        .filter(Campground.region_id.in_(regions))
+        .all()
     }
 
-    # Build a lookup of facility_id → campground ORM object (for timestamp update)
-    facility_cg_map: dict[str, Campground] = {
-        cg.rec_facility_id: cg
-        for cg in db.query(Campground).filter(Campground.region_id.in_(regions)).all()
+    # facility_id → campground id (for the timestamp update)
+    facility_cg_map: dict[str, int] = {
+        fid: cid
+        for fid, cid in db.query(Campground.rec_facility_id, Campground.id)
+        .filter(Campground.region_id.in_(regions))
+        .all()
     }
+
+    q = db.query(RawRecAvailability.id).filter(RawRecAvailability.facility_id.in_(list(facility_cg_map)))
+    if since is not None:
+        q = q.filter(RawRecAvailability.fetched_at >= since)
+    raw_ids = [r[0] for r in q.order_by(RawRecAvailability.fetched_at.asc(), RawRecAvailability.id.asc()).all()]
+    log.info("Processing %d raw availability rows (regions: %s)", len(raw_ids), regions)
 
     upserted = 0
     CHUNK = 1000
+    fetched_by_facility: dict[str, datetime] = {}
 
-    for raw in raw_rows:
-        batch: list[dict] = []
-        campsites_data = raw.payload.get("campsites", {})
+    def flush(batch: list[dict]) -> None:
+        stmt = pg_insert(AvailabilitySnapshot)
+        db.execute(
+            stmt.on_conflict_do_update(
+                index_elements=["campsite_id", "date"],
+                set_={"status": stmt.excluded.status, "fetched_at": stmt.excluded.fetched_at},
+            ),
+            batch,
+        )
+        db.commit()
 
-        for rec_site_id, site_data in campsites_data.items():
-            if site_data.get("type_of_use") == "Day":
-                continue
-            internal_id = site_id_map.get(rec_site_id)
-            if internal_id is None:
-                continue
-
-            for dt_str, status in site_data.get("availabilities", {}).items():
-                # Skip non-reservable dates — only Available/Reserved matter and
-                # "Not Reservable" would bloat the table for no query benefit.
-                if status == "Not Reservable":
+    for id_chunk in _chunks(raw_ids, 50):
+        raws = (
+            db.query(RawRecAvailability)
+            .filter(RawRecAvailability.id.in_(id_chunk))
+            .order_by(RawRecAvailability.fetched_at.asc(), RawRecAvailability.id.asc())
+            .all()
+        )
+        for raw in raws:
+            batch: list[dict] = []
+            for rec_site_id, site_data in raw.payload.get("campsites", {}).items():
+                if site_data.get("type_of_use") == "Day":
                     continue
-                try:
-                    snap_date = date.fromisoformat(dt_str[:10])
-                except ValueError:
+                internal_id = site_id_map.get(rec_site_id)
+                if internal_id is None:
                     continue
-                batch.append({
-                    "campsite_id": internal_id,
-                    "date": snap_date,
-                    "status": status,
-                    "fetched_at": raw.fetched_at,
-                })
 
-                if len(batch) >= CHUNK:
-                    db.execute(
-                        pg_insert(AvailabilitySnapshot)
-                        .on_conflict_do_update(
-                            index_elements=["campsite_id", "date"],
-                            set_={"status": pg_insert(AvailabilitySnapshot).excluded.status,
-                                  "fetched_at": pg_insert(AvailabilitySnapshot).excluded.fetched_at},
-                        ),
-                        batch,
-                    )
-                    db.commit()
-                    upserted += len(batch)
-                    log.info("  ...%d snapshots upserted", upserted)
-                    batch = []
+                for dt_str, status in site_data.get("availabilities", {}).items():
+                    # Skip non-reservable dates — only Available/Reserved matter and
+                    # "Not Reservable" would bloat the table for no query benefit.
+                    if status == "Not Reservable":
+                        continue
+                    try:
+                        snap_date = date.fromisoformat(dt_str[:10])
+                    except ValueError:
+                        continue
+                    batch.append({
+                        "campsite_id": internal_id,
+                        "date": snap_date,
+                        "status": status,
+                        "fetched_at": raw.fetched_at,
+                    })
+                    if len(batch) >= CHUNK:
+                        flush(batch)
+                        upserted += len(batch)
+                        batch = []
+            if batch:
+                flush(batch)
+                upserted += len(batch)
+            prev = fetched_by_facility.get(raw.facility_id)
+            if prev is None or raw.fetched_at > prev:
+                fetched_by_facility[raw.facility_id] = raw.fetched_at
+        log.info("  ...%d snapshots upserted", upserted)
 
-        if batch:
-            db.execute(
-                pg_insert(AvailabilitySnapshot)
-                .on_conflict_do_update(
-                    index_elements=["campsite_id", "date"],
-                    set_={"status": pg_insert(AvailabilitySnapshot).excluded.status,
-                          "fetched_at": pg_insert(AvailabilitySnapshot).excluded.fetched_at},
-                ),
-                batch,
-            )
-            db.commit()
-            upserted += len(batch)
-
-        # Update availability_fetched_at on the parent campground
-        cg = facility_cg_map.get(raw.facility_id)
-        if cg is not None:
-            cg.availability_fetched_at = datetime.now(timezone.utc)
-
+    # Record when each processed campground's availability was last refreshed
+    for fid, fetched in fetched_by_facility.items():
+        db.execute(
+            text("UPDATE campgrounds SET availability_fetched_at = :t WHERE id = :id"),
+            {"t": fetched, "id": facility_cg_map[fid]},
+        )
     db.commit()
     log.info("Availability snapshots: %d upserted", upserted)
+    _delete_raw(db, RawRecAvailability, raw_ids)
 
 
 # ---------------------------------------------------------------------------
 # Step 6: alerts
 # ---------------------------------------------------------------------------
 
-def transform_alerts(db: Session) -> None:
+def transform_alerts(db: Session, region: str | None = None, since: datetime | None = None) -> None:
     """Populate campground_alerts from raw_nps_alerts."""
-    raw_rows = db.query(RawNpsAlerts).all()
+    raw_rows = _raw_query(db, RawNpsAlerts, since).all()
     log.info("Processing %d raw alert payloads", len(raw_rows))
+    if not raw_rows:
+        return
     inserted = 0
+    removed = 0
 
+    nps_ids_by_park: dict[str, list[str]] = {}
+    for nps_id, payload in db.query(RawNpsCampground.nps_id, RawNpsCampground.payload).all():
+        nps_ids_by_park.setdefault(payload.get("parkCode", ""), []).append(nps_id)
+    cg_by_nps = {
+        nps_id: (cid, rid)
+        for nps_id, cid, rid in db.query(Campground.nps_id, Campground.id, Campground.region_id)
+        .filter(Campground.nps_id.isnot(None)).all()
+    }
+
+    # The newest payload per park is the park's current alert list.
+    latest_by_park: dict[str, RawNpsAlerts] = {}
     for raw in raw_rows:
+        latest_by_park[raw.park_code] = raw
+
+    for raw in latest_by_park.values():
+        # Alerts NPS no longer returns for this park are dropped from the served table.
+        current_ids = {a["id"] for a in raw.payload if a.get("id")}
+        park_cg_ids = {
+            cg_by_nps[n][0]
+            for n in nps_ids_by_park.get(raw.park_code, [])
+            if n in cg_by_nps and (not region or cg_by_nps[n][1] == region)
+        }
+        if park_cg_ids:
+            removed += db.query(CampgroundAlert).filter(
+                CampgroundAlert.campground_id.in_(park_cg_ids),
+                CampgroundAlert.nps_alert_id.notin_(current_ids),
+            ).delete(synchronize_session=False)
+
         for alert in raw.payload:
-            nps_rows = (
-                db.query(RawNpsCampground)
-                .filter(
-                    RawNpsCampground.payload["parkCode"].astext == alert.get("parkCode", "")
-                )
-                .all()
-            )
-            for nps_row in nps_rows:
-                cg = db.query(Campground).filter_by(nps_id=nps_row.nps_id).one_or_none()
-                if cg is None:
+            for nps_id in nps_ids_by_park.get(alert.get("parkCode", ""), []):
+                found = cg_by_nps.get(nps_id)
+                if found is None:
+                    continue
+                cg_id, cg_region = found
+                if region and cg_region != region:
                     continue
 
                 published = None
@@ -458,7 +571,7 @@ def transform_alerts(db: Session) -> None:
                 stmt = (
                     pg_insert(CampgroundAlert)
                     .values(
-                        campground_id=cg.id,
+                        campground_id=cg_id,
                         nps_alert_id=alert["id"],
                         title=alert.get("title", ""),
                         description=alert.get("description"),
@@ -473,101 +586,118 @@ def transform_alerts(db: Session) -> None:
                 inserted += 1
 
     db.commit()
-    log.info("Campground alerts: %d inserted", inserted)
+    log.info("Campground alerts: %d upserted, %d no longer current removed", inserted, removed)
+    _delete_raw(db, RawNpsAlerts, [r.id for r in raw_rows])
 
 
 # ---------------------------------------------------------------------------
 # Step 7: weather
 # ---------------------------------------------------------------------------
 
-def transform_weather(db: Session) -> None:
-    """Populate weather_forecasts from raw_noaa_forecasts."""
-    raw_rows = db.query(RawNoaaForecast).all()
-    log.info("Processing %d raw forecast payloads", len(raw_rows))
-    inserted = 0
-
+def build_weather_rows(raw_rows, cgs_by_grid: dict[str, list[int]]) -> list[dict]:
+    """
+    Turn raw forecast payloads into weather_forecasts rows, one per
+    (campground, date, day/night). Later raw rows overwrite earlier ones.
+    """
+    rows: dict[tuple, dict] = {}
     for raw in raw_rows:
-        # Find campground(s) that use this grid
-        campgrounds = db.query(Campground).filter_by(noaa_grid_id=raw.grid_id).all()
-        if not campgrounds:
-            log.debug("No campground uses grid=%s — skipping", raw.grid_id)
-            continue
-
-        periods = raw.payload.get("periods", [])
-        for period in periods:
+        for period in raw.payload.get("periods", []):
             try:
                 forecast_date = date.fromisoformat(period["startTime"][:10])
             except (KeyError, ValueError):
                 continue
+            precip_val = (period.get("probabilityOfPrecipitation") or {}).get("value")
+            is_day = period.get("isDaytime", True)
+            for cg_id in cgs_by_grid.get(raw.grid_id, []):
+                rows[(cg_id, forecast_date, is_day)] = {
+                    "campground_id": cg_id,
+                    "forecast_date": forecast_date,
+                    "is_daytime": is_day,
+                    "temperature_f": period.get("temperature"),
+                    "precip_pct": int(precip_val) if precip_val is not None else None,
+                    "wind_speed": period.get("windSpeed"),
+                    "wind_direction": period.get("windDirection"),
+                    "short_forecast": period.get("shortForecast"),
+                    "detailed_forecast": period.get("detailedForecast"),
+                    "fetched_at": raw.fetched_at,
+                }
+    return list(rows.values())
 
-            precip = period.get("probabilityOfPrecipitation", {}) or {}
-            precip_val = precip.get("value")
 
-            for cg in campgrounds:
-                stmt = (
-                    pg_insert(WeatherForecast)
-                    .values(
-                        campground_id=cg.id,
-                        forecast_date=forecast_date,
-                        is_daytime=period.get("isDaytime", True),
-                        temperature_f=period.get("temperature"),
-                        precip_pct=int(precip_val) if precip_val is not None else None,
-                        wind_speed=period.get("windSpeed"),
-                        wind_direction=period.get("windDirection"),
-                        short_forecast=period.get("shortForecast"),
-                        detailed_forecast=period.get("detailedForecast"),
-                        fetched_at=raw.fetched_at,
-                    )
-                    .on_conflict_do_update(
-                        constraint="uq_weather_campground_date_tod",
-                        set_={
-                            "temperature_f": period.get("temperature"),
-                            "precip_pct": int(precip_val) if precip_val is not None else None,
-                            "wind_speed": period.get("windSpeed"),
-                            "wind_direction": period.get("windDirection"),
-                            "short_forecast": period.get("shortForecast"),
-                            "detailed_forecast": period.get("detailedForecast"),
-                            "fetched_at": raw.fetched_at,
-                        },
-                    )
-                )
-                db.execute(stmt)
-                inserted += 1
+def transform_weather(db: Session, region: str | None = None, since: datetime | None = None) -> None:
+    """Populate weather_forecasts from raw_noaa_forecasts."""
+    q = db.query(Campground.noaa_grid_id, Campground.id).filter(Campground.noaa_grid_id.isnot(None))
+    if region:
+        q = q.filter(Campground.region_id == region)
+    cgs_by_grid: dict[str, list[int]] = {}
+    for grid_id, cg_id in q.all():
+        cgs_by_grid.setdefault(grid_id, []).append(cg_id)
 
+    raw_rows = (
+        _raw_query(db, RawNoaaForecast, since)
+        .filter(RawNoaaForecast.grid_id.in_(list(cgs_by_grid)))
+        .all()
+    )
+    log.info("Processing %d raw forecast payloads", len(raw_rows))
+
+    values = build_weather_rows(raw_rows, cgs_by_grid)
+    for chunk in _chunks(values, 1000):
+        stmt = pg_insert(WeatherForecast)
+        db.execute(
+            stmt.on_conflict_do_update(
+                constraint="uq_weather_campground_date_tod",
+                set_={c: getattr(stmt.excluded, c) for c in (
+                    "temperature_f", "precip_pct", "wind_speed", "wind_direction",
+                    "short_forecast", "detailed_forecast", "fetched_at",
+                )},
+            ),
+            chunk,
+        )
     db.commit()
-    log.info("Weather forecasts: %d upserted", inserted)
+    log.info("Weather forecasts: %d upserted", len(values))
+    _delete_raw(db, RawNoaaForecast, [r.id for r in raw_rows])
 
 
 # ---------------------------------------------------------------------------
 # Step 8: tag extraction
 # ---------------------------------------------------------------------------
 
-def transform_tags(db: Session) -> None:
+def transform_tags(db: Session, region: str | None = None, since: datetime | None = None) -> None:
     """Extract wildlife and terrain tags from campground text fields."""
-    campgrounds = db.query(Campground).all()
+    q = db.query(Campground)
+    if region:
+        q = q.filter(Campground.region_id == region)
+    campgrounds = q.all()
     log.info("Extracting tags for %d campgrounds", len(campgrounds))
+
+    nps_ids = {cg.nps_id for cg in campgrounds if cg.nps_id}
+    nps_payloads: dict[str, dict] = {}
+    if nps_ids:
+        for nps_id, payload in (
+            db.query(RawNpsCampground.nps_id, RawNpsCampground.payload)
+            .filter(RawNpsCampground.nps_id.in_(list(nps_ids)))
+            .order_by(RawNpsCampground.fetched_at.asc())
+            .all()
+        ):
+            nps_payloads[nps_id] = payload
+
+    alert_text: dict[int, list[str]] = {}
+    for cg_id, desc in db.query(CampgroundAlert.campground_id, CampgroundAlert.description).all():
+        alert_text.setdefault(cg_id, []).append(desc or "")
 
     for cg in campgrounds:
         # Gather text: facility description + any NPS fields we have via raw table
         text_parts = [cg.description or ""]
+        nps = nps_payloads.get(cg.nps_id) if cg.nps_id else None
+        if nps:
+            text_parts += [
+                nps.get("description", ""),
+                nps.get("weatherOverview", ""),
+                nps.get("regulationsOverview", ""),
+            ]
+        text_parts += alert_text.get(cg.id, [])
 
-        if cg.nps_id:
-            nps_row = db.query(RawNpsCampground).filter_by(nps_id=cg.nps_id).first()
-            if nps_row:
-                nps = nps_row.payload
-                text_parts += [
-                    nps.get("description", ""),
-                    nps.get("weatherOverview", ""),
-                    nps.get("regulationsOverview", ""),
-                ]
-
-        # Also include alert text
-        alerts = db.query(CampgroundAlert).filter_by(campground_id=cg.id).all()
-        for alert in alerts:
-            text_parts.append(alert.description or "")
-
-        combined = " ".join(text_parts)
-        wildlife, landscape, activities = extract_tags(combined)
+        wildlife, landscape, activities = extract_tags(" ".join(text_parts))
         cg.wildlife_tags = wildlife or None
         cg.terrain_tags = landscape or None
         cg.activity_tags = activities or None
@@ -580,10 +710,12 @@ def transform_tags(db: Session) -> None:
 # Step 8.5: prune stale data
 # ---------------------------------------------------------------------------
 
-def prune_stale_data(db: Session) -> None:
+def prune_stale_data(db: Session, region: str | None = None, since: datetime | None = None) -> None:
     """
-    Delete past-date availability and weather rows.
-    Keeps the rolling 90-day window clean — no unbounded growth.
+    Delete past-date availability and weather rows, the only served tables keyed by
+    date. Always global (past dates are never wanted, whatever the region), and run
+    on every daily sync. Alerts NPS stopped returning are removed in transform_alerts;
+    raw rows are deleted by the step that transforms them.
     """
     avail_deleted = db.execute(
         text("DELETE FROM availability_snapshots WHERE date < CURRENT_DATE")
@@ -615,11 +747,11 @@ _STEP_FNS = {
 }
 
 
-def run(steps: list[str] = ALL_STEPS) -> None:
+def run(steps: list[str] = ALL_STEPS, region: str | None = None, since: datetime | None = None) -> None:
     with SessionLocal() as db:
         for step in steps:
             log.info("=== Step: %s ===", step)
-            _STEP_FNS[step](db)
+            _STEP_FNS[step](db, region=region, since=since)
     log.info("Transform complete")
 
 
@@ -628,5 +760,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Run the CampScout transform pipeline.")
     parser.add_argument("--steps", nargs="+", choices=ALL_STEPS, default=ALL_STEPS,
                         metavar="STEP", help=f"Steps to run (default: all). Choices: {ALL_STEPS}")
+    parser.add_argument("--region", default=None, help="Only transform this region")
+    parser.add_argument("--since", default=None, help="Only read raw rows fetched at/after this ISO time")
     args = parser.parse_args()
-    run(steps=args.steps)
+    run(steps=args.steps, region=args.region,
+        since=datetime.fromisoformat(args.since) if args.since else None)

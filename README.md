@@ -1,21 +1,21 @@
 # CampScout — Federal Campsite Search & Availability
 
-Finding an open federal campsite shouldn't require five browser tabs, three government websites, and a weather app. CampScout pulls availability, weather, and campground details into one map-first dashboard — updated automatically every day.
+Finding an open federal campsite shouldn't require five browser tabs, three government websites, and a weather app. CampScout pulls availability, weather, and campground details into one map-first dashboard. The Southeast data is refreshed daily by a scheduled GitHub Actions workflow (see [Data freshness](#data-freshness)).
 
 **[-> Try the live demo](https://campscout-delta.vercel.app)** — no sign-up required
 
-> **Demo Mode:** The live demo opens the Southeast region only. The pipeline and API cover all 6 US regions (4,077 campgrounds), but the other five region cards on the home screen are disabled.
+> **Demo Mode:** The live demo opens the Southeast region only; the other five region cards on the home screen are disabled. The weekly metadata sync covers all 6 US regions (4,077 campgrounds), but availability and weather are only synced daily for the Southeast.
 
 > **Note:** The API is hosted on Render's free tier, which spins down after inactivity. The first request after a period of dormancy may take 30–60 seconds while the server cold-starts. Subsequent requests are fast.
 
-**Demo includes:** 658 Southeast campgrounds (629 with map coordinates) · Availability by date · 7-day weather forecasts · Wildlife/landscape/activity tags · Search by describing what you want
+**Demo includes:** 658 Southeast campgrounds (629 with map coordinates) · Availability by date · 7-day weather forecasts (when the sync is running) · Wildlife/landscape/activity tags · Search by describing what you want
 
 **Best campgrounds to explore in demo:**
 - **Springfield** (GA) — Full photo gallery, amenities, and tags
 - **Lake Rabun Beach Recreation Area** (GA) — Waterfront site with detailed descriptions
 - **Cotton Hill** (GA) — Photo gallery and amenity tags
 
-**Full production data:** The backend pipeline processes all 6 US regions (4,077 campgrounds, 64,000+ campsites) daily. Which regions can be opened is a configuration toggle — set `DEMO_MODE = false` in `frontend/src/config/demo.js` to enable all regions.
+**Other regions:** Campground and campsite metadata for all 6 US regions (4,077 campgrounds, 64,000+ campsites) is synced weekly. Daily availability and weather run for the Southeast only. Which regions can be opened is a configuration toggle — set `DEMO_MODE = false` in `frontend/src/config/demo.js` to enable all regions, but the other five will show metadata without fresh availability or weather until their daily sync is added.
 
 ---
 
@@ -29,11 +29,11 @@ Recreation.gov tells you if a site is available. It doesn't tell you what wildli
 
 ## What CampScout Does
 
-- **Live availability** — Recreation.gov data refreshed daily, per-campsite windows so you can see exactly which sites are open on your dates
+- **Availability** — Recreation.gov data synced by a scheduled workflow, per-campsite windows so you can see which sites are open on your dates. A label on the map shows when the last sync finished
 - **7-day weather** — NOAA forecasts pulled per campground, cached and served without hitting the API on every request
 - **Structured tags** — wildlife, landscape, and activity tags extracted from freeform NPS descriptions using keyword extraction, so you can actually filter by "bear country" or "waterfall"
 - **Search in plain language** — type "dog friendly with showers near a lake close to Asheville" and the search bar turns it into filters you can review and edit before applying
-- **Automated pipeline** — GitHub Actions runs the full ETL on a schedule; the DB always reflects current availability without any manual intervention
+- **Automated pipeline** — GitHub Actions runs the ETL on a schedule and opens an issue if a run fails. The database keeps only current data: past dates and already-processed raw rows are deleted
 
 ---
 
@@ -89,7 +89,7 @@ Set arrival and departure dates in the filter panel. Campgrounds with no open si
 | Database | PostgreSQL + PostGIS (Neon) | Geospatial joins for NOAA station lookup are core, not an afterthought |
 | Backend | FastAPI + SQLAlchemy + GeoAlchemy2 | Async-friendly for polling multiple slow government APIs |
 | Frontend | React + react-leaflet | Map-first dashboard; OSM tiles avoid any Mapbox billing dependency |
-| Scheduling | GitHub Actions | 2,000 free minutes/month — daily weather + availability sync for all regions |
+| Scheduling | GitHub Actions | 2,000 free minutes/month — daily Southeast weather + availability sync, weekly metadata sync for all regions |
 | Tag extraction | Rule-based regex/keyword | Deterministic, no LLM API dependency in a scheduled batch pipeline |
 | Search interpretation | Anthropic API (Claude Haiku) | One call per search request, only for descriptions of three words or more; not part of the pipeline |
 | Deployment | Render (API) + Vercel (frontend) | Both free tiers, auto-deploy on push |
@@ -99,16 +99,19 @@ Set arrival and departure dates in the filter panel. Campgrounds with no open si
 ## Architecture
 
 ```
-Recreation.gov + NOAA ->  daily weather + availability sync  (GitHub Actions, 6 AM UTC)
-                         All regions, cached and served via FastAPI
+Recreation.gov + NOAA ->  daily weather + availability sync  (GitHub Actions, 06:00 and 14:00 UTC)
+                         Southeast; availability stops at a time budget and the
+                         next run continues with the stalest campgrounds
+Recreation.gov + NPS  ->  weekly metadata sync, all regions  (Sundays, 03:00 UTC)
         v
 Ingestion layer (src/ingestion/)
   recreation_gov.py   per-facility polling, exponential backoff on rate limits
   nps.py              campground metadata + freeform alert text
-  noaa.py             Points API -> grid -> 7-day forecast endpoint
+  noaa.py             Points API -> grid -> 7-day forecast endpoint,
+                      one fetch per grid shared by every campground on it
         v
-  Raw API responses written to staging tables before transform.
-  One source failing does not block the others.
+  Raw API responses written to staging tables before transform, one row per
+  key, deleted once transformed. One source failing does not block the others.
         v
 Transform layer (src/transform/run.py)
   · NPS <-> Recreation.gov entity resolution
@@ -116,6 +119,8 @@ Transform layer (src/transform/run.py)
   · Keyword extraction -> wildlife / landscape / activity tags
   · Amenity bit-packing: 6 booleans -> 1 INTEGER (amenity_flags)
   · Upsert availability: ON CONFLICT DO UPDATE, past dates pruned
+  · Runs once per daily job, on the region's raw rows newer than the last
+    successful run
         v
 PostgreSQL + PostGIS (Neon)
   regions              6 rows
@@ -124,10 +129,12 @@ PostgreSQL + PostGIS (Neon)
   availability_snapshots  rolling 90-day upsert window — never bloats
   weather_forecasts    upsert per (campground, date, time-of-day)
   campground_alerts    NPS freeform alerts
+  pipeline_runs        one row per sync run (start, finish, status)
         v
 FastAPI (Render)
   GET /api/regions
-  GET /api/campgrounds        (filter: region, amenities, tags, bbox, dates)
+  GET /api/status             (last successful daily sync, age in hours)
+  GET /api/campgrounds       (filter: region, amenities, tags, bbox, dates)
   GET /api/campgrounds/{id}
   GET /api/campgrounds/{id}/availability
   GET /api/campgrounds/{id}/weather
@@ -141,7 +148,7 @@ React + react-leaflet (Vercel)
 
 ## Key Technical Decisions
 
-**Why a rolling upsert window for availability instead of append-only?** Recreation.gov availability changes constantly — a site reserved today was available yesterday. An append-only table would require deduplication on every read and grow unbounded. Instead, each sync does `INSERT ... ON CONFLICT (campsite_id, date) DO UPDATE SET status = excluded.status`. After each run, `DELETE FROM availability_snapshots WHERE date < CURRENT_DATE` prunes past rows. The table stays at exactly `num_campsites × 90` rows regardless of how long the pipeline has been running.
+**Why a rolling upsert window for availability instead of append-only?** Recreation.gov availability changes constantly — a site reserved today was available yesterday. An append-only table would require deduplication on every read and grow unbounded. Instead, each sync does `INSERT ... ON CONFLICT (campsite_id, date) DO UPDATE SET status = excluded.status`. After each run, `DELETE FROM availability_snapshots WHERE date < CURRENT_DATE` prunes past rows. The table holds only today's and future dates, so it does not grow with the pipeline's age.
 
 **Why bit-pack amenity flags into a single INTEGER?** Six boolean columns mean six separate index lookups for a filtered query. A single `amenity_flags INTEGER` with bitwise AND — `amenity_flags & 8 != 0` for electricity — is one index scan. It also makes adding new amenity types a schema-free change (a new bit position, not a new column).
 
@@ -164,10 +171,12 @@ psql $DATABASE_URL -f src/storage/migrations/004_add_regions.sql
 psql $DATABASE_URL -f src/storage/migrations/005_amenity_flags.sql
 psql $DATABASE_URL -f src/storage/migrations/006_availability_dedup.sql
 psql $DATABASE_URL -f src/storage/migrations/007_add_reserve_type.sql
+psql $DATABASE_URL -f src/storage/migrations/008_add_pipeline_runs.sql
 
-# 3. Run the pipeline (all regions)
+# 3. Run the pipeline
 pip install -r requirements.txt
-python -m src.flows.pipeline
+python -m src.flows.pipeline --weather-availability --region southeast   # daily sync
+python -m src.flows.pipeline --national                                 # weekly metadata, all regions
 
 # 4. Start the API
 python -m uvicorn src.api.main:app --reload
@@ -180,12 +189,31 @@ cd frontend && npm install && npm run dev
 
 ---
 
+## Data freshness
+
+- **Daily sync** (`.github/workflows/daily-sync.yml`) — Southeast availability and weather, at 06:00 and 14:00 UTC. Availability stops at a 30 minute budget (`AVAILABILITY_TIME_BUDGET_MIN`) and the next run continues with the stalest campgrounds. Weather is fetched once per NOAA grid.
+- **Weekly metadata sync** (`.github/workflows/weekly-metadata.yml`) — campgrounds, campsites, NPS data and tags for all 6 regions, Sundays at 03:00 UTC.
+- **Failure alert** — if a sync fails, the workflow opens a GitHub issue.
+- **Only current data is kept** — past availability and weather rows are pruned, and raw API rows are deleted once transformed. `scripts/cleanup_stale_data.py` (dry run by default) removes what older runs left behind.
+- **Last sync time** — the map shows "Data as of Xh ago", read from `GET /api/status`, which reports the last successful daily sync from the `pipeline_runs` table. After 36 hours, or if no sync is recorded, it says "Data may be out of date".
+
+To check the last sync:
+
+```bash
+curl https://<your-api-host>/api/status
+gh run list --workflow=daily-sync.yml --limit 5
+```
+
+The daily refresh is set up but not yet confirmed by a successful scheduled run.
+
+---
+
 ## Recent Updates (November 2026)
 
-### Pipeline Optimization
-- **Fixed 28-day data staleness issue** — Switched from sequential to parallel region processing using GitHub Actions matrix strategy
-- **90-minute timeout eliminated** — Each region now runs in parallel (6 jobs simultaneously), completing in ~20 minutes total
-- **Improved reliability** — Failed regions don't block others with `fail-fast: false`
+### Pipeline Rework (December 2026)
+- **Cause of the stale data** — the daily sync was timing out in the transform step, so availability and weather never ran, and two GitHub secrets had trailing whitespace that made every NPS and NOAA call fail. See `docs/DATA_STALENESS_REPORT.md`
+- **Changes** — Southeast-only daily job with a time budget, one NOAA fetch per grid, a scoped and batched transform, retention of current data only, and a failure alert issue
+- **Not yet verified** — these changes are tested against mocks. No scheduled run has succeeded since the rework, so treat the daily refresh as unconfirmed until `/api/status` shows a recent sync
 
 ### Home Screen and Map
 - **Simpler home screen** — A plain welcome and six region cards, with no horizontal scroll at 390px or 1440px; disabled regions are skipped by the keyboard

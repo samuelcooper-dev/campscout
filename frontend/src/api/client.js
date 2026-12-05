@@ -17,6 +17,11 @@ export async function fetchRegions() {
   return get('/regions')
 }
 
+// { last_sync_at, age_hours, stale, stale_after_hours } for the "data as of" label
+export async function fetchStatus() {
+  return get('/status')
+}
+
 export async function fetchCampgrounds({
   bbox,
   state,

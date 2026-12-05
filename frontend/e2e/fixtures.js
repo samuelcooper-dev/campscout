@@ -57,7 +57,17 @@ function json(route, body) {
   return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
 }
 
-export async function mockNetwork(page) {
+// A /api/status body for a sync that finished `hoursAgo` hours ago.
+export function statusFor(hoursAgo) {
+  return {
+    last_sync_at: new Date(Date.now() - hoursAgo * 3600 * 1000).toISOString(),
+    age_hours: hoursAgo,
+    stale: hoursAgo > 36,
+    stale_after_hours: 36,
+  }
+}
+
+export async function mockNetwork(page, { status = statusFor(3) } = {}) {
   await page.route(/\.tile\.(openstreetmap|opentopomap)\.org\//, (route) =>
     route.fulfill({ status: 200, contentType: 'image/png', body: BLANK_TILE })
   )
@@ -73,6 +83,7 @@ export async function mockNetwork(page) {
     const { pathname } = new URL(route.request().url())
 
     if (pathname === '/api/regions') return json(route, [SOUTHEAST])
+    if (pathname === '/api/status') return json(route, status)
 
     if (pathname === '/api/campgrounds') {
       return json(route, {
@@ -80,7 +91,6 @@ export async function mockNetwork(page) {
         total: CAMPGROUNDS.length,
         limit: 200,
         offset: 0,
-        data_as_of: '2026-12-01T06:00:00Z',
       })
     }
 

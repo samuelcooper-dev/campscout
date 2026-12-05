@@ -184,3 +184,19 @@ class WeatherForecast(Base):
                          name="uq_weather_campground_date_tod"),
         Index("ix_weather_campground_date", "campground_id", "forecast_date"),
     )
+
+
+class PipelineRun(Base):
+    """One row per daily or weekly sync run; the source of the "data as of" label."""
+
+    __tablename__ = "pipeline_runs"
+
+    id = Column(Integer, primary_key=True)
+    kind = Column(String, nullable=False)    # "daily" or "weekly"
+    region = Column(String)                  # null for the national run
+    status = Column(String, nullable=False)  # running | success | partial | failed
+    started_at = Column(DateTime(timezone=True), nullable=False, default=_now)
+    finished_at = Column(DateTime(timezone=True))
+    counts = Column(JSONB)
+
+    __table_args__ = (Index("ix_pipeline_runs_status_finished", "status", "finished_at"),)

@@ -17,6 +17,7 @@ import time
 import httpx
 from dotenv import load_dotenv
 
+from .env import get_env
 from ..storage.database import SessionLocal
 from ..storage.raw_models import RawNpsAlerts, RawNpsCampground
 from .recreation_gov import REGION_STATES, DEFAULT_REGIONS
@@ -67,6 +68,12 @@ def ingest_campgrounds(client: httpx.Client, db, states: list[str], limit: int |
             if not records:
                 break
 
+            # One raw row per NPS campground (the alerts and tags steps read these as
+            # reference data): drop the old rows for this page in the same transaction.
+            db.query(RawNpsCampground).filter(
+                RawNpsCampground.nps_id.in_([r["id"] for r in records])
+            ).delete(synchronize_session=False)
+
             for rec in records:
                 db.add(RawNpsCampground(nps_id=rec["id"], payload=rec))
                 park_codes.add(rec["parkCode"])
@@ -105,6 +112,8 @@ def ingest_alerts(client: httpx.Client, db, park_codes: list[str]) -> None:
                 params={"parkCode": code, "limit": 100, "start": 0},
             )
             alerts = data.get("data", [])
+            # One raw row per park: replace the old one in the same transaction.
+            db.query(RawNpsAlerts).filter_by(park_code=code).delete(synchronize_session=False)
             db.add(RawNpsAlerts(park_code=code, payload=alerts))
             db.commit()
             log.info("Stored %d alerts parkCode=%s", len(alerts), code)
@@ -128,7 +137,7 @@ def run(
         states: explicit state list — overrides regions if provided
         limit: max campgrounds to ingest (for testing)
     """
-    api_key = os.environ["NPS_API_KEY"]
+    api_key = get_env("NPS_API_KEY")
 
     if states is None:
         states = []
