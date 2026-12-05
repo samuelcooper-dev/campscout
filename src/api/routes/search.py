@@ -29,6 +29,7 @@ TIMEOUT_SECONDS = 10.0
 RATE_LIMIT_PER_MINUTE = 20
 DEFAULT_MODEL = "claude-haiku-5-5"
 DEFAULT_DAILY_CAP = 500
+MAX_TRACKED_IPS = 1000
 
 AMENITY_FIELDS = (
     "has_electricity",
@@ -151,10 +152,18 @@ def _client_ip(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
+def _prune_idle_ips(now: float) -> None:
+    """Drop IPs with no hit in the last minute so _hits cannot grow without bound."""
+    for stale in [ip for ip, w in _hits.items() if not w or now - w[-1] > 60]:
+        del _hits[stale]
+
+
 def _check_limits(ip: str) -> None:
     now = time.monotonic()
     cap = int(os.environ.get("NL_SEARCH_DAILY_CAP", DEFAULT_DAILY_CAP))
     with _limit_lock:
+        if len(_hits) > MAX_TRACKED_IPS:
+            _prune_idle_ips(now)
         window = _hits.setdefault(ip, deque())
         while window and now - window[0] > 60:
             window.popleft()
@@ -188,6 +197,11 @@ def _get_client() -> anthropic.Anthropic:
     if not key:
         raise HTTPException(status_code=503, detail="Smart search is not configured. Use the filters instead.")
     return anthropic.Anthropic(api_key=key, timeout=TIMEOUT_SECONDS, max_retries=0)
+
+
+def _neutralize_tags(query: str) -> str:
+    """Remove angle brackets so the query cannot close the <query> wrapper early."""
+    return query.replace("<", " ").replace(">", " ")
 
 
 def _clean_str(value, limit: int = 120) -> str | None:
@@ -243,7 +257,7 @@ def _call_model(query: str) -> tuple[dict, int, int]:
             system=SYSTEM_PROMPT,
             tools=[TOOL],
             tool_choice={"type": "tool", "name": TOOL["name"]},
-            messages=[{"role": "user", "content": f"<query>{query}</query>"}],
+            messages=[{"role": "user", "content": f"<query>{_neutralize_tags(query)}</query>"}],
         )
     except anthropic.APITimeoutError:
         raise HTTPException(status_code=503, detail="Smart search took too long. Try again or use the filters.")
