@@ -5,7 +5,6 @@ import { SearchBar } from './components/SearchBar/SearchBar.jsx'
 import { FilterPanelNew as FilterPanel } from './components/FilterPanel/FilterPanelNew.jsx'
 import { DetailPanelNew as DetailPanel } from './components/DetailPanel/DetailPanelNew.jsx'
 import { HomePageNew as HomePage } from './components/HomePage/HomePageNew.jsx'
-import { DemoBanner } from './components/DemoBanner/DemoBanner.jsx'
 import { ErrorBoundary } from './components/shared/ErrorBoundary.jsx'
 import { useCampgrounds } from './hooks/useCampgrounds.js'
 import { fetchRegions } from './api/client.js'
@@ -106,7 +105,6 @@ function Dashboard({ regionData, allRegions }) {
 
   return (
     <div className={styles.layout}>
-      <DemoBanner />
       <header className={styles.topBar}>
         <button className={styles.logo} onClick={() => setSelectedRegion(null)} type="button">
           CampScout
