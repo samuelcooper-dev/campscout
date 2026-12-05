@@ -88,7 +88,7 @@ export function PhotoGallery({ urls }) {
 
   useEffect(() => { indexRef.current = index }, [index])  // Hook 5
 
-  if (!urls?.length) return null  // ❌ EARLY RETURN
+  if (!urls?.length) return null  // EARLY RETURN
 
   // More hooks below that sometimes don't run:
   const prev = useCallback(...)   // Hook 6
@@ -97,26 +97,24 @@ export function PhotoGallery({ urls }) {
 ```
 
 **Why it crashes:**
-1. User clicks campground A → PhotoGallery renders with 5 photos → all 8 hooks run
-2. User clicks campground B → PhotoGallery renders with null/empty photos → only 5 hooks run
-3. React detects hook count mismatch → throws error → entire app unmounts → blank page
+1. User clicks campground A -> PhotoGallery renders with 5 photos -> all 8 hooks run
+2. User clicks campground B -> PhotoGallery renders with null/empty photos -> only 5 hooks run
+3. React detects hook count mismatch -> throws error -> entire app unmounts -> blank page
 
 **Fix:**
-Move the early return BEFORE any hooks are called:
+Call every hook first, then return early. Hooks must run in the same order on every render, so an early return can only come after the last hook:
 
 ```javascript
 export function PhotoGallery({ urls }) {
-  if (!urls?.length) return null  // ✅ EARLY RETURN FIRST
-
   const [index, setIndex] = useState(0)
   const [lightbox, setLightbox] = useState(false)
-  const stripRef = useRef(null)
-  const indexRef = useRef(0)
   // ... rest of hooks
+
+  if (!urls?.length) return null  // early return after all hooks
 ```
 
 **Files to fix:**
-- `frontend/src/components/DetailPanel/PhotoGallery.jsx` - Move line 14 to line 5
+- `frontend/src/components/DetailPanel/PhotoGallery.jsx` - Move the early return below the last hook
 
 ---
 
@@ -126,7 +124,7 @@ export function PhotoGallery({ urls }) {
 |-------|--------|----------|------|---------------|
 | Data 4 days old | Confirmed | Medium | Data pipeline | Investigate Prefect |
 | Missing images | False alarm | High | CSS layout | Easy - CSS fix |
-| Crash on clicks | Confirmed | Critical | React hooks | Easy - Move 1 line |
+| Crash on clicks | Confirmed | Critical | React hooks | Easy - Move the early return below the hooks |
 
 ## Recommended Fix Order
 

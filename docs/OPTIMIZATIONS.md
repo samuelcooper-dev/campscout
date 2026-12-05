@@ -103,7 +103,7 @@ campsites = db.query(
 ```
 
 **Impact:**
-- Reduced data transfer per query (6-20 columns → 2-6 columns)
+- Reduced data transfer per query (6-20 columns -> 2-6 columns)
 - Faster query execution
 - Less memory usage
 

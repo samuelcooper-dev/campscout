@@ -4,7 +4,7 @@ Future features and enhancements for CampScout, organized by priority and develo
 
 ---
 
-## 🚀 Phase 1: Enhanced Discovery (Q1 2027)
+## Phase 1: Enhanced Discovery (Q1 2027)
 
 ### Smart Search with Natural Language
 **Priority:** High | **Est. Time:** 2-3 weeks
@@ -36,17 +36,17 @@ Replace basic search with intelligent query understanding:
 Add preset filter combinations for common scenarios:
 
 **Chips:**
-- 🐕 Pet-Friendly
-- ⚡ Full Hookups (elec + water + sewer)
-- 🏕️ Primitive/Tent Only
-- 🚐 RV Sites
-- ♿ ADA Accessible
-- 🌊 Waterfront
-- 🌲 Shaded Sites
+- Pet-Friendly
+- Full Hookups (elec + water + sewer)
+- Primitive/Tent Only
+- RV Sites
+- ADA Accessible
+- Waterfront
+- Shaded Sites
 
 ---
 
-## 🗺️ Phase 2: Trip Planning (Q2 2027)
+## Phase 2: Trip Planning (Q2 2027)
 
 ### Multi-Day Trip Planner
 **Priority:** High | **Est. Time:** 3-4 weeks
@@ -62,7 +62,7 @@ Side-by-side comparison of 2-4 campgrounds with amenities, weather, availability
 
 ---
 
-## 📊 Phase 3: Data Visualization (Q3 2027)
+## Phase 3: Data Visualization (Q3 2027)
 
 ### Availability Heatmap Calendar
 **Priority:** Medium | **Est. Time:** 2-3 weeks
@@ -78,7 +78,7 @@ Replace weather strip with temperature line graphs, precipitation bars, and inte
 
 ---
 
-## 🤖 Phase 4: Intelligent Recommendations (Q4 2027)
+## Phase 4: Intelligent Recommendations (Q4 2027)
 
 ### Personalized Campground Suggestions
 **Priority:** Medium | **Est. Time:** 4-6 weeks
@@ -87,7 +87,7 @@ ML-powered recommendations based on user behavior, collaborative filtering, and 
 
 ---
 
-## 🔐 Phase 5: User Accounts & Persistence (2028)
+## Phase 5: User Accounts & Persistence (2028)
 
 ### User Authentication
 Add optional accounts for saved favorites, trip history, and personalized features.
@@ -99,7 +99,7 @@ Notify users via email/SMS when desired campsites become available.
 
 ---
 
-## 📱 Phase 7: Mobile App (2029)
+## Phase 7: Mobile App (2029)
 
 React Native app with offline mode, GPS-based discovery, and push notifications.
 

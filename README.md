@@ -2,7 +2,7 @@
 
 Finding an open federal campsite shouldn't require five browser tabs, three government websites, and a weather app. CampScout pulls availability, weather, and campground details into one map-first dashboard — updated automatically every day.
 
-**[→ Try the live demo](https://campscout-delta.vercel.app)** — no sign-up required
+**[-> Try the live demo](https://campscout-delta.vercel.app)** — no sign-up required
 
 > **Demo Mode:** This portfolio demo showcases the Southeast region with full functionality. The app's architecture supports all 6 US regions (3,961 campgrounds nationwide), but the demo focuses on the Southeast to provide a focused, polished experience.
 
@@ -89,24 +89,24 @@ Set arrival and departure dates in the filter panel. Available site counts appea
 ## Architecture
 
 ```
-Recreation.gov + NOAA →  daily weather + availability sync  (GitHub Actions, 6 AM UTC)
+Recreation.gov + NOAA ->  daily weather + availability sync  (GitHub Actions, 6 AM UTC)
                          All regions, cached and served via FastAPI
-        ↓
+        v
 Ingestion layer (src/ingestion/)
   recreation_gov.py   per-facility polling, exponential backoff on rate limits
   nps.py              campground metadata + freeform alert text
-  noaa.py             Points API → grid → 7-day forecast endpoint
-        ↓
+  noaa.py             Points API -> grid -> 7-day forecast endpoint
+        v
   Raw API responses written to staging tables before transform.
   One source failing does not block the others.
-        ↓
+        v
 Transform layer (src/transform/run.py)
-  · NPS ↔ Recreation.gov entity resolution
-  · PostGIS ST_Distance: campground → nearest NOAA grid point
-  · Keyword extraction → wildlife / landscape / activity tags
-  · Amenity bit-packing: 6 booleans → 1 INTEGER (amenity_flags)
+  · NPS <-> Recreation.gov entity resolution
+  · PostGIS ST_Distance: campground -> nearest NOAA grid point
+  · Keyword extraction -> wildlife / landscape / activity tags
+  · Amenity bit-packing: 6 booleans -> 1 INTEGER (amenity_flags)
   · Upsert availability: ON CONFLICT DO UPDATE, past dates pruned
-        ↓
+        v
 PostgreSQL + PostGIS (Neon)
   regions              6 rows
   campgrounds          3,961   (amenity_flags, region_id, NOAA grid cache)
@@ -114,7 +114,7 @@ PostgreSQL + PostGIS (Neon)
   availability_snapshots  rolling 90-day upsert window — never bloats
   weather_forecasts    upsert per (campground, date, time-of-day)
   campground_alerts    NPS freeform alerts
-        ↓
+        v
 FastAPI (Render)
   GET /api/regions
   GET /api/campgrounds        (filter: region, amenities, tags, bbox, dates)
@@ -122,7 +122,7 @@ FastAPI (Render)
   GET /api/campgrounds/{id}/availability
   GET /api/campgrounds/{id}/weather
   GET /api/campgrounds/{id}/alerts
-        ↓
+        v
 React + react-leaflet (Vercel)
 ```
 
@@ -157,11 +157,11 @@ python -m src.flows.pipeline
 
 # 4. Start the API
 python -m uvicorn src.api.main:app --reload
-# → http://localhost:8000/api/regions
+# -> http://localhost:8000/api/regions
 
 # 5. Start the frontend
 cd frontend && npm install && npm run dev
-# → http://localhost:5173
+# -> http://localhost:5173
 ```
 
 ---

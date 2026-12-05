@@ -10,9 +10,9 @@ statements directly from this doc without ambiguity.
 Three source APIs feed two layers:
 
 ```
-Recreation.gov ──┐
-NPS             ──┼──► raw/staging tables ──► unified model tables
-NOAA            ──┘
+Recreation.gov --+
+NPS             --+--> raw/staging tables --> unified model tables
+NOAA            --+
 ```
 
 Raw tables store API responses close to as-received so reprocessing after a
@@ -57,7 +57,7 @@ One row per facility's campsites response.
 One row per (facility, month) availability fetch. Recreation.gov availability
 is **not in the RIDB API** — it comes from the internal endpoint at
 `https://www.recreation.gov/api/camps/availability/campground/{id}/month?start_date={YYYY-MM-01}T00:00:00.000Z`.
-The response is a map of `campsite_id → {availabilities: {date: status}}`.
+The response is a map of `campsite_id -> {availabilities: {date: status}}`.
 
 | Column        | Type          | Notes                              |
 |---------------|---------------|------------------------------------|
@@ -165,7 +165,7 @@ key-value array, not structured fields — the transform layer normalizes them.
 |------------------------|----------------------|----------------------------------------------------|
 | id                     | SERIAL PK            |                                                    |
 | rec_campsite_id        | TEXT NOT NULL UNIQUE | Recreation.gov `CampsiteID`                       |
-| campground_id          | INT NOT NULL         | FK → `campgrounds.id`                             |
+| campground_id          | INT NOT NULL         | FK -> `campgrounds.id`                             |
 | name                   | TEXT                 | `CampsiteName`                                    |
 | loop                   | TEXT                 | `Loop` field (e.g. `"A"`)                        |
 | site_type              | TEXT                 | `CampsiteType` e.g. `"STANDARD ELECTRIC"`        |
@@ -193,7 +193,7 @@ the availability filter in the dashboard.
 | Column       | Type          | Notes                                                         |
 |--------------|---------------|---------------------------------------------------------------|
 | id           | SERIAL PK     |                                                               |
-| campsite_id  | INT NOT NULL  | FK → `campsites.id`                                          |
+| campsite_id  | INT NOT NULL  | FK -> `campsites.id`                                          |
 | date         | DATE NOT NULL |                                                               |
 | status       | TEXT NOT NULL | `"Available"`, `"Reserved"`, `"Not Available"`, `"NYR"`, etc |
 | fetched_at   | TIMESTAMPTZ   | DEFAULT now()                                                 |
@@ -218,7 +218,7 @@ whole-campground; sub-loop parsing is a stretch goal.
 | Column                    | Type          | Notes                                              |
 |---------------------------|---------------|----------------------------------------------------|
 | id                        | SERIAL PK     |                                                    |
-| campground_id             | INT NOT NULL  | FK → `campgrounds.id`                             |
+| campground_id             | INT NOT NULL  | FK -> `campgrounds.id`                             |
 | nps_alert_id              | TEXT NOT NULL | NPS `id` UUID                                     |
 | title                     | TEXT NOT NULL |                                                    |
 | description               | TEXT          | Freeform prose                                    |
@@ -239,7 +239,7 @@ Denormalized NOAA forecast periods per campground. One row per period (roughly
 | Column              | Type          | Notes                                  |
 |---------------------|---------------|----------------------------------------|
 | id                  | SERIAL PK     |                                        |
-| campground_id       | INT NOT NULL  | FK → `campgrounds.id`                 |
+| campground_id       | INT NOT NULL  | FK -> `campgrounds.id`                 |
 | forecast_date       | DATE NOT NULL |                                        |
 | is_daytime          | BOOLEAN       | NOAA `isDaytime`                      |
 | temperature_f       | INT           | NOAA `temperature` (unit always F)    |
@@ -259,7 +259,7 @@ Index: `(campground_id, forecast_date)`.
 
 ## Geospatial Join Strategy
 
-### Campground → NOAA weather
+### Campground -> NOAA weather
 
 NOAA's Points API (`GET /points/{lat},{lon}`) takes a coordinate and returns
 the forecast office, grid X/Y, and forecast URL for that point. This is a
@@ -275,7 +275,7 @@ one-time bootstrap per campground:
 
 No `ST_Distance` needed for weather. The grid is implicit in the stored URL.
 
-### Radius search (frontend → API)
+### Radius search (frontend -> API)
 
 ```sql
 SELECT * FROM campgrounds
@@ -288,12 +288,12 @@ WHERE ST_DWithin(
 
 The `GIST` index on `campgrounds.location` makes this fast.
 
-### NPS alert → campground resolution
+### NPS alert -> campground resolution
 
 NPS alerts include a `parkCode` (e.g. `"cuis"`). The linkage strategy:
 
 1. Primary: parse the Recreation.gov facility ID from `nps_campground.reservationUrl`
-   (e.g. `https://www.recreation.gov/camping/campgrounds/253730` → `253730`)
+   (e.g. `https://www.recreation.gov/camping/campgrounds/253730` -> `253730`)
    and match against `campgrounds.rec_facility_id`
 2. Fallback: match on `parkCode` — if a park has exactly one campground in our
    dataset, the alert applies to it

@@ -37,7 +37,7 @@ Verify all files are on GitHub before continuing — the pipeline and deploy ser
 
 The GitHub Actions workflows need your credentials to connect to the DB and APIs.
 
-1. Go to your repo on GitHub → **Settings** → **Secrets and variables** → **Actions**
+1. Go to your repo on GitHub > **Settings** > **Secrets and variables** > **Actions**
 2. Click **New repository secret** for each of the following:
 
 | Secret name | Value |
@@ -55,9 +55,9 @@ The GitHub Actions workflows need your credentials to connect to the DB and APIs
 
 The DB currently has only the Southeast campgrounds (~500). This step fills all 6 regions (~4,000 campgrounds).
 
-1. Go to your repo on GitHub → **Actions** tab
+1. Go to your repo on GitHub > **Actions** tab
 2. In the left sidebar, click **Weekly National Metadata Sync**
-3. Click **Run workflow** → **Run workflow** (green button)
+3. Click **Run workflow** > **Run workflow** (green button)
 4. Watch the logs — the run takes 30–90 minutes depending on Recreation.gov rate limits
 5. When it finishes (green checkmark), verify in your Neon console:
    ```sql
@@ -74,7 +74,7 @@ The DB currently has only the Southeast campgrounds (~500). This step fills all 
 Render will host the FastAPI API. It reads `render.yaml` from the repo root.
 
 1. Go to [render.com](https://render.com) and sign in (or sign up — free tier works)
-2. Click **New** → **Blueprint**
+2. Click **New** > **Blueprint**
 3. Connect your GitHub account if prompted, then select your `campscout` repo
 4. Render will detect `render.yaml` and show a service named `campscout-api` — click **Apply**
 5. You'll be prompted to set environment variables. Add the same 4 values from Step 2:
@@ -98,7 +98,7 @@ Render will host the FastAPI API. It reads `render.yaml` from the repo root.
 Vercel hosts the React app. The `frontend/vercel.json` is already configured.
 
 1. Go to [vercel.com](https://vercel.com) and sign in with GitHub
-2. Click **Add New Project** → select your `campscout` repo
+2. Click **Add New Project** > select your `campscout` repo
 3. In the project settings:
    - **Framework Preset:** Vite
    - **Root Directory:** `frontend`
@@ -118,7 +118,7 @@ Vercel hosts the React app. The `frontend/vercel.json` is already configured.
 
 ### Note on API base URL in production
 
-In dev, Vite proxies `/api/...` → `localhost:8000`. In production on Vercel, there's no proxy — the browser calls `/api/...` which goes to Vercel (not Render) and 404s.
+In dev, Vite proxies `/api/...` > `localhost:8000`. In production on Vercel, there's no proxy — the browser calls `/api/...` which goes to Vercel (not Render) and 404s.
 
 **Fix:** Update `frontend/src/` API calls to use an absolute base URL in production:
 
@@ -139,7 +139,7 @@ After both services are live, confirm the scheduled pipeline runs work:
 1. **Check GitHub Actions schedule:**
    - Daily availability sync: every day at 05:00 UTC (`.github/workflows/pipeline-availability.yml`)
    - Weekly metadata sync: every Sunday at 03:00 UTC (`.github/workflows/pipeline-metadata.yml`)
-   - You can also trigger either manually from the **Actions** tab → **Run workflow**
+   - You can also trigger either manually from the **Actions** tab > **Run workflow**
 
 2. **Check data freshness in the UI:**
    - Open your Vercel URL
@@ -150,7 +150,7 @@ After both services are live, confirm the scheduled pipeline runs work:
    ```sql
    SELECT COUNT(*), MIN(date), MAX(date) FROM availability_snapshots;
    ```
-   Should span today → today + 90 days. Past dates are pruned automatically after each run.
+   Should span today > today + 90 days. Past dates are pruned automatically after each run.
 
 ---
 
@@ -158,7 +158,7 @@ After both services are live, confirm the scheduled pipeline runs work:
 
 By default Vercel redeploys on every push to `master` — confirm this is enabled:
 
-1. Vercel dashboard → your project → **Settings** → **Git**
+1. Vercel dashboard > your project > **Settings** > **Git**
 2. **Production Branch** should be `master`
 3. **Auto-deploy** should be enabled
 
@@ -189,7 +189,7 @@ The availability pipeline (daily Actions workflow) hasn't run yet, or the SE cam
 
 - [ ] `git push origin master`
 - [ ] Add 4 GitHub repo secrets
-- [ ] Trigger **Weekly National Metadata Sync** manually → wait for it to finish
+- [ ] Trigger **Weekly National Metadata Sync** manually > wait for it to finish
 - [ ] Deploy backend to Render via Blueprint, add env vars
 - [ ] Test `https://YOUR-RENDER-URL/api/regions`
 - [ ] Deploy frontend to Vercel, set root dir to `frontend/`, add `VITE_API_BASE_URL`

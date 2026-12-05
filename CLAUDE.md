@@ -81,5 +81,17 @@ Copy `.env.example` to `.env` and fill in:
 
 ## Current status
 
-Project scaffolding only — no pipeline code yet. See `PROBLEM_STATEMENT.md`
-for MVP scope before starting on ingestion modules.
+The pipeline, API and dashboard are built and deployed.
+
+- Ingestion for Recreation.gov, NPS and NOAA lives in `src/ingestion/`, with
+  entity resolution and keyword tag extraction in `src/transform/`. A scheduled
+  GitHub Actions workflow runs the sync for all six regions.
+- The FastAPI service in `src/api/` serves regions, campgrounds (with filters),
+  availability, weather and alerts.
+- The React frontend in `frontend/` has a home screen with six region cards
+  (only Southeast is enabled, see `frontend/src/config/demo.js`) and a
+  map-first dashboard with filters and a campground detail panel.
+- Documentation of data quirks and pipeline fixes is in `docs/`.
+
+See `PROBLEM_STATEMENT.md` for the original MVP scope and `Roadmap.md` for
+planned work.

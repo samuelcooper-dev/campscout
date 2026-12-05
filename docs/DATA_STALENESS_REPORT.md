@@ -45,7 +45,7 @@ schedule:
    - Free tier: 2,000 minutes/month
    - Pipeline timeout: 180 minutes max
    - Each run ~10-30 minutes estimated
-   - Check repository Settings → Billing → Actions
+   - Check repository Settings -> Billing -> Actions
 
 4. **Neon Database Issues**
    - Database may have been in read-only mode due to quota (we recently upgraded)
