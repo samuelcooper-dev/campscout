@@ -10,12 +10,26 @@
   height: 100%;
 }
 
-/* Glow on region-state borders — applied via className in stateStyle() */
-:global(.region-state-glow) {
-  filter:
-    drop-shadow(0 0 4px rgba(200, 168, 112, 1))
-    drop-shadow(0 0 10px rgba(200, 168, 112, 0.7))
-    drop-shadow(0 0 20px rgba(200, 168, 112, 0.35));
+/* Message shown over the map, for example when a search is outside the region */
+.noticeSlot {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1000;
+  max-width: calc(100% - 120px);
+  pointer-events: none;
+}
+
+.notice {
+  background: #2c1f0e;
+  color: #fff;
+  border: 1px solid #c8a870;
+  border-radius: 8px;
+  padding: 8px 14px;
+  font-size: 14px;
+  font-weight: 600;
+  text-align: center;
 }
 
 /* Cluster bubble — burnt orange/amber palette */

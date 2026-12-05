@@ -1,16 +1,18 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import L from 'leaflet'
 import {
   MapContainer, TileLayer, Marker, Tooltip,
   LayersControl, GeoJSON, useMapEvents, useMap,
 } from 'react-leaflet'
 import MarkerClusterGroup from 'react-leaflet-cluster'
+import './clusterZoomFix.js'
 import { useApp } from '../../context/AppContext.jsx'
 import { primaryWildlifeGroup, getWildlifeIconInner } from '../../emblems/wildlifeEmblems.js'
 import { primaryTerrainColor } from '../../emblems/terrainColors.js'
 import { SE_FEATURES, FEATURE_CODES } from '../../data/seFeatures.js'
 import { FreshnessBadge } from './FreshnessBadge.jsx'
 import { MapLegend } from './MapLegend.jsx'
+import { isInsideBbox, isInsideShape, lockBoundsFor, useRegionShape } from './regionShape.js'
 import styles from './MapView.module.css'
 
 // Default center (Atlanta), replaced when a region is selected
@@ -92,99 +94,119 @@ function FeatureLayer({ minZoom = 7 }) {
   ))
 }
 
-// State name to 2-letter abbreviation
-const STATE_ABBR = {
-  'Alabama': 'AL', 'Alaska': 'AK', 'Arizona': 'AZ', 'Arkansas': 'AR',
-  'California': 'CA', 'Colorado': 'CO', 'Connecticut': 'CT', 'Delaware': 'DE',
-  'Florida': 'FL', 'Georgia': 'GA', 'Hawaii': 'HI', 'Idaho': 'ID',
-  'Illinois': 'IL', 'Indiana': 'IN', 'Iowa': 'IA', 'Kansas': 'KS',
-  'Kentucky': 'KY', 'Louisiana': 'LA', 'Maine': 'ME', 'Maryland': 'MD',
-  'Massachusetts': 'MA', 'Michigan': 'MI', 'Minnesota': 'MN', 'Mississippi': 'MS',
-  'Missouri': 'MO', 'Montana': 'MT', 'Nebraska': 'NE', 'Nevada': 'NV',
-  'New Hampshire': 'NH', 'New Jersey': 'NJ', 'New Mexico': 'NM', 'New York': 'NY',
-  'North Carolina': 'NC', 'North Dakota': 'ND', 'Ohio': 'OH', 'Oklahoma': 'OK',
-  'Oregon': 'OR', 'Pennsylvania': 'PA', 'Rhode Island': 'RI', 'South Carolina': 'SC',
-  'South Dakota': 'SD', 'Tennessee': 'TN', 'Texas': 'TX', 'Utah': 'UT',
-  'Vermont': 'VT', 'Virginia': 'VA', 'Washington': 'WA', 'West Virginia': 'WV',
-  'Wisconsin': 'WI', 'Wyoming': 'WY', 'District of Columbia': 'DC',
-  'Puerto Rico': 'PR',
-}
+// Region overlay
+// Everything outside the region is covered by a flat neutral mask. The mask is
+// the world rectangle minus the dissolved state outline, so it is one path with
+// no seams between states. Markers sit in a higher pane and are never masked.
+const MASK_STYLE = { stroke: false, fillColor: '#58584f', fillOpacity: 0.8 }
+const INNER_BORDER_STYLE = { fill: false, color: '#3b2a14', weight: 1, opacity: 0.18 }
+const OUTLINE_STYLE = { fill: false, color: '#3b2a14', weight: 2, opacity: 1 }
 
-// Region bbox mask
-// Grey everything outside the region's bounding box using a world-minus-bbox
-// polygon. This guarantees markers (which are all inside the bbox) are never
-// rendered on top of grey, regardless of state-boundary precision.
-
-function RegionBboxMask({ regionData }) {
-  if (!regionData?.bbox) return null
-  const { min_lat, min_lon, max_lat, max_lon } = regionData.bbox
-
-  const worldWithHole = {
+// Fallback when the state boundaries cannot be loaded: mask the bounding box.
+function bboxMask(bbox) {
+  const { min_lat, min_lon, max_lat, max_lon } = bbox
+  return {
     type: 'Feature',
+    properties: {},
     geometry: {
       type: 'Polygon',
       coordinates: [
-        // Outer: world envelope
-        [[-180, -90], [180, -90], [180, 90], [-180, 90], [-180, -90]],
-        // Inner hole: region bbox (counter-clockwise for GeoJSON hole)
+        [[-180, -85], [180, -85], [180, 85], [-180, 85], [-180, -85]],
         [[min_lon, min_lat], [min_lon, max_lat], [max_lon, max_lat], [max_lon, min_lat], [min_lon, min_lat]],
       ],
     },
   }
-
-  return (
-    <GeoJSON
-      key={regionData.id + '-mask'}
-      data={worldWithHole}
-      style={{ fillColor: '#0e0e0e', fillOpacity: 0.65, stroke: false, interactive: false }}
-    />
-  )
 }
 
-// State glow overlay
-// Amber border glow on region states only — no grey fill (handled by bbox mask above).
+function RegionOverlay({ regionData, shape, failed }) {
+  if (!regionData?.bbox) return null
 
-function StateGlowOverlay({ regionData }) {
-  const [geojson, setGeojson] = useState(null)
-
-  useEffect(() => {
-    fetch('/us-states.geojson')
-      .then((r) => r.json())
-      .then(setGeojson)
-      .catch(() => {})
-  }, [])
-
-  if (!geojson || !regionData) return null
-
-  const regionStates = new Set(regionData.states)
-
-  function stateStyle(feature) {
-    const abbr = STATE_ABBR[feature.properties.NAME]
-    if (regionStates.has(abbr)) {
-      return {
-        fillOpacity: 0,
-        color: '#c8a870',
-        weight: 2,
-        opacity: 0.9,
-        className: 'region-state-glow',
-        interactive: false,
-      }
-    }
-    return { fillOpacity: 0, stroke: false, interactive: false }
+  if (shape) {
+    return (
+      <>
+        <GeoJSON key={`${regionData.id}-mask`} data={shape.mask} style={MASK_STYLE} interactive={false} />
+        <GeoJSON key={`${regionData.id}-inner`} data={shape.members} style={INNER_BORDER_STYLE} interactive={false} />
+        <GeoJSON key={`${regionData.id}-outline`} data={shape.outline} style={OUTLINE_STYLE} interactive={false} />
+      </>
+    )
   }
 
-  return <GeoJSON key={regionData.id + '-glow'} data={geojson} style={stateStyle} />
+  if (failed) {
+    return (
+      <GeoJSON
+        key={`${regionData.id}-bbox-mask`}
+        data={bboxMask(regionData.bbox)}
+        style={MASK_STYLE}
+        interactive={false}
+      />
+    )
+  }
+
+  return null
 }
 
-// Region bounds fitter
-function RegionBoundsFitter({ regionData }) {
+// Region lock
+// Keeps the map inside `bounds`: maxBounds with full viscosity, and a minimum
+// zoom equal to the zoom that fits the whole region in the current container.
+// The container changes size on resize, rotation and when the filter or detail
+// panel opens, so the fit is recomputed on every size change.
+function RegionLock({ bounds, onFitLevel }) {
   const map = useMap()
 
   useEffect(() => {
-    if (!regionData?.bbox) return
-    const { min_lat, min_lon, max_lat, max_lon } = regionData.bbox
-    map.fitBounds([[min_lat, min_lon], [max_lat, max_lon]], { padding: [20, 20] })
-  }, [map, regionData])
+    if (!bounds) return undefined
+    let first = true
+
+    function apply() {
+      const size = map.getSize()
+      if (!size.x || !size.y) return
+
+      const prevMin = map.getMinZoom()
+      const wasAtFullView = first || map.getZoom() <= prevMin + 0.01
+      first = false
+
+      // Drop the old limits while the size changes. With maxBounds set, Leaflet
+      // reacts to the moveend from invalidateSize by starting an animated pan
+      // against the old fit, which then fights the setView below.
+      map.setMaxBounds(null)
+      map.invalidateSize({ animate: false })
+      map.setMinZoom(0) // getBoundsZoom is clamped by the current minZoom
+      const fitZoom = map.getBoundsZoom(bounds, false)
+
+      // Move the view first, then set the limits. setMaxBounds and setMinZoom
+      // start their own animated pan and zoom if the view is outside the new
+      // limits, so the view has to be inside them before they are applied.
+      if (wasAtFullView) {
+        // Center in projected space. bounds.getCenter() averages latitudes,
+        // which is off from the visual center of a Mercator map.
+        const nw = map.project(bounds.getNorthWest(), fitZoom)
+        const se = map.project(bounds.getSouthEast(), fitZoom)
+        const center = map.unproject(nw.add(se).divideBy(2), fitZoom)
+        map.setView(center, fitZoom, { animate: false })
+      } else {
+        if (map.getZoom() < fitZoom) map.setZoom(fitZoom, { animate: false })
+        map.panInsideBounds(bounds, { animate: false })
+      }
+
+      map.setMaxBounds(bounds)
+      map.setMinZoom(fitZoom)
+      onFitLevel(Math.floor(fitZoom))
+    }
+
+    apply()
+
+    let frame = null
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(apply)
+    })
+    observer.observe(map.getContainer())
+
+    return () => {
+      cancelAnimationFrame(frame)
+      observer.disconnect()
+    }
+  }, [map, bounds, onFitLevel])
 
   return null
 }
@@ -213,34 +235,66 @@ function BboxTracker({ onBboxChange }) {
 function MapRefSetter() {
   const map = useMap()
   const { mapRef } = useApp()
-  useEffect(() => { mapRef.current = map }, [map, mapRef])
+  useEffect(() => {
+    mapRef.current = map
+    // Tests read bounds and zoom from this handle. Dev builds only.
+    if (import.meta.env.DEV) window.__campscoutMap = map
+  }, [map, mapRef])
   return null
 }
 
-function SearchCenterWatcher() {
+// Moves the map to a searched place, unless the place is outside the region.
+function SearchCenterWatcher({ regionData, shape, onOutside }) {
   const map = useMap()
   const { searchCenter } = useApp()
+  const handledRef = useRef(null)
+
   useEffect(() => {
-    if (searchCenter) map.flyTo([searchCenter.lat, searchCenter.lon], 10)
-  }, [searchCenter, map])
+    if (!searchCenter || handledRef.current === searchCenter) return
+    handledRef.current = searchCenter
+
+    const { lat, lon } = searchCenter
+    let inside = true
+    if (shape) inside = isInsideShape(shape, lat, lon)
+    else if (regionData?.bbox) inside = isInsideBbox(regionData.bbox, lat, lon)
+
+    if (!inside) {
+      onOutside(regionData?.name ?? 'region')
+      return
+    }
+    map.flyTo([lat, lon], Math.max(10, map.getMinZoom()))
+  }, [searchCenter, map, regionData, shape, onOutside])
   return null
 }
 
 // Main component
 export function MapView({ campgrounds, dataAsOf, onBboxChange, regionData }) {
   const { selectedId, setSelectedId } = useApp()
+  const { shape, ready, failed } = useRegionShape(regionData)
+  const [notice, setNotice] = useState('')
+  // The cluster plugin fixes its top level from the map's minZoom when the
+  // group is created. The lock raises or lowers minZoom afterwards (and again on
+  // resize), so the group is remounted whenever the whole-number fit level moves.
+  const [fitLevel, setFitLevel] = useState(null)
+
+  const lockBounds = useMemo(
+    () => (ready ? lockBoundsFor(regionData, shape) : null),
+    [ready, regionData, shape]
+  )
+
+  const showOutsideNotice = useCallback((regionName) => {
+    setNotice(`That location is outside the ${regionName}.`)
+  }, [])
+
+  useEffect(() => {
+    if (!notice) return undefined
+    const timer = setTimeout(() => setNotice(''), 6000)
+    return () => clearTimeout(timer)
+  }, [notice])
 
   const validCampgrounds = campgrounds.filter(
     (cg) => cg.location?.lat != null && cg.location?.lon != null
   )
-
-  // Derive maxBounds from region if available
-  const maxBounds = regionData?.bbox
-    ? [
-        [regionData.bbox.min_lat - 2, regionData.bbox.min_lon - 2],
-        [regionData.bbox.max_lat + 2, regionData.bbox.max_lon + 2],
-      ]
-    : undefined
 
   return (
     <div className={styles.mapWrapper}>
@@ -249,10 +303,12 @@ export function MapView({ campgrounds, dataAsOf, onBboxChange, regionData }) {
         zoom={DEFAULT_ZOOM}
         className={styles.map}
         zoomControl={true}
-        maxBounds={maxBounds}
-        maxBoundsViscosity={0.85}
+        zoomSnap={0.25}
+        trackResize={false}
+        maxBoundsViscosity={1.0}
+        bounceAtZoomLimits={false}
       >
-        {/* Tile layers — OpenTopoMap default shows terrain, rivers, forests, roads */}
+        {/* Tile layers: OpenTopoMap default shows terrain, rivers, forests, roads */}
         <LayersControl position="topright">
           <LayersControl.BaseLayer checked name="Outdoor (Topo)">
             <TileLayer
@@ -272,18 +328,21 @@ export function MapView({ campgrounds, dataAsOf, onBboxChange, regionData }) {
 
         <BboxTracker onBboxChange={onBboxChange} />
         <MapRefSetter />
-        <SearchCenterWatcher />
-        <RegionBoundsFitter regionData={regionData} />
+        <RegionLock bounds={lockBounds} onFitLevel={setFitLevel} />
+        <SearchCenterWatcher
+          regionData={regionData}
+          shape={shape}
+          onOutside={showOutsideNotice}
+        />
 
-        {/* Bbox-based grey mask (no state precision issues) + amber state glow */}
-        <RegionBboxMask regionData={regionData} />
-        <StateGlowOverlay regionData={regionData} />
+        <RegionOverlay regionData={regionData} shape={shape} failed={failed} />
 
         {/* National forests + parks feature markers */}
         <FeatureLayer minZoom={6} />
 
         {/* Campground cluster + tent markers */}
         <MarkerClusterGroup
+          key={`clusters-${fitLevel}`}
           chunkedLoading
           iconCreateFunction={(cluster) => L.divIcon({
             html: `<div class="${styles.cluster}">${cluster.getChildCount()}</div>`,
@@ -306,6 +365,10 @@ export function MapView({ campgrounds, dataAsOf, onBboxChange, regionData }) {
           ))}
         </MarkerClusterGroup>
       </MapContainer>
+
+      <div className={styles.noticeSlot} role="status" aria-live="polite">
+        {notice && <div className={styles.notice}>{notice}</div>}
+      </div>
 
       <MapLegend />
       <FreshnessBadge dataAsOf={dataAsOf} />
