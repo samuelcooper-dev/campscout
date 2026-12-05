@@ -9,6 +9,9 @@ pydantic>=2.7
 # HTTP / ingestion
 httpx>=0.27
 
+# Natural-language search
+anthropic>=0.40
+
 # Database
 sqlalchemy>=2.0
 geoalchemy2>=0.15
