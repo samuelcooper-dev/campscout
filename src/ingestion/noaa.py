@@ -21,6 +21,7 @@ import time
 import httpx
 from dotenv import load_dotenv
 
+from .env import get_env
 from ..storage.database import SessionLocal
 from ..storage.raw_models import RawNoaaForecast
 
@@ -54,6 +55,20 @@ def _get(client: httpx.Client, url: str) -> dict:
     raise RuntimeError(f"NOAA still failing after retries: {url}")
 
 
+def store_forecast(db, grid_id: str, payload: dict) -> None:
+    """Keep exactly one raw forecast per grid: replace older rows in one transaction."""
+    db.query(RawNoaaForecast).filter(RawNoaaForecast.grid_id == grid_id).delete(
+        synchronize_session=False
+    )
+    db.add(RawNoaaForecast(grid_id=grid_id, payload=payload))
+    db.commit()
+
+
+def fetch_forecast_payload(client: httpx.Client, forecast_url: str) -> dict:
+    """Fetch one grid forecast (with backoff) and return its `properties` object."""
+    return _get(client, forecast_url)["properties"]
+
+
 def ingest_forecast(client: httpx.Client, db, lat: str, lon: str) -> str | None:
     """
     Bootstrap NOAA grid for a coordinate and store the forecast.
@@ -79,14 +94,13 @@ def ingest_forecast(client: httpx.Client, db, lat: str, lon: str) -> str | None:
         log.warning("Forecast fetch failed grid=%s: %s", grid_id, exc)
         return None
 
-    db.add(RawNoaaForecast(grid_id=grid_id, payload=forecast["properties"]))
-    db.commit()
+    store_forecast(db, grid_id, forecast["properties"])
     log.info("Stored forecast grid=%s", grid_id)
     return grid_id
 
 
 def run(coords: list[tuple[str, str]] = DEFAULT_COORDS) -> None:
-    ua = os.getenv("NOAA_USER_AGENT", "campscout")
+    ua = get_env("NOAA_USER_AGENT", "campscout")
 
     with (
         httpx.Client(

@@ -28,6 +28,7 @@ from sqlalchemy import text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
+from ..ingestion.env import get_env
 from ..models.amenity_flags import AmenityFlag, dict_to_flags
 from ..storage.database import SessionLocal
 from ..storage.models import (
@@ -197,7 +198,7 @@ def transform_noaa_bootstrap(db: Session) -> None:
     )
     log.info("Bootstrapping NOAA for %d campgrounds", len(unbooted))
 
-    ua = os.getenv("NOAA_USER_AGENT", "campscout")
+    ua = get_env("NOAA_USER_AGENT", "campscout")
     with httpx.Client(
         headers={"User-Agent": ua, "Accept": "application/geo+json"},
         timeout=15,

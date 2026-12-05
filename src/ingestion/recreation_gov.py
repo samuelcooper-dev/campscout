@@ -18,6 +18,7 @@ from datetime import date, datetime, timezone
 import httpx
 from dotenv import load_dotenv
 
+from .env import get_env
 from ..storage.database import SessionLocal
 from ..storage.raw_models import RawRecAvailability, RawRecCampsite, RawRecFacility
 
@@ -217,7 +218,7 @@ def run(
         limit: max facilities to ingest (for testing)
         availability_only: if True, skip campsite metadata fetch (daily sync mode)
     """
-    api_key = os.environ["RECREATION_GOV_API_KEY"]
+    api_key = get_env("RECREATION_GOV_API_KEY")
 
     # Resolve states from regions unless explicitly overridden
     if states is None:

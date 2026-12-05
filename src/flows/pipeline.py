@@ -60,7 +60,8 @@ def pipeline(
     # of raising, so we can log and continue.
     rec_state = rec_gov_flow(regions=regions, availability_only=availability_only, return_state=True)
     nps_state = nps_flow(regions=regions, return_state=True)
-    noaa_state = noaa_flow(return_state=True)
+    noaa_region = regions[0] if len(regions) == 1 else None
+    noaa_state = noaa_flow(region=noaa_region, return_state=True)
 
     ingest_results = [
         ("rec-gov", rec_state),

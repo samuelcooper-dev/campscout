@@ -17,6 +17,7 @@ from prefect import flow, task
 
 from ..ingestion.nps import ingest_alerts, ingest_campgrounds
 from ..ingestion.recreation_gov import DEFAULT_REGIONS, REGION_STATES
+from ..ingestion.env import get_env
 from ..storage.database import SessionLocal
 
 load_dotenv()
@@ -27,7 +28,7 @@ log = logging.getLogger(__name__)
 @task(name="nps-fetch-campgrounds", retries=2, retry_delay_seconds=30)
 def fetch_campgrounds(states: list[str], limit: int | None) -> list[str]:
     """Fetch NPS campgrounds and return the deduplicated list of park codes."""
-    api_key = os.environ["NPS_API_KEY"]
+    api_key = get_env("NPS_API_KEY")
     with (
         httpx.Client(headers={"X-Api-Key": api_key}, timeout=30) as client,
         SessionLocal() as db,
@@ -38,7 +39,7 @@ def fetch_campgrounds(states: list[str], limit: int | None) -> list[str]:
 @task(name="nps-fetch-alerts", retries=2, retry_delay_seconds=30)
 def fetch_alerts(park_codes: list[str]) -> None:
     """Fetch alerts for the given park codes."""
-    api_key = os.environ["NPS_API_KEY"]
+    api_key = get_env("NPS_API_KEY")
     with (
         httpx.Client(headers={"X-Api-Key": api_key}, timeout=30) as client,
         SessionLocal() as db,

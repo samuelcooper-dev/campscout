@@ -22,6 +22,7 @@ from ..ingestion.recreation_gov import (
     ingest_campsites,
     ingest_facilities,
 )
+from ..ingestion.env import get_env
 from ..storage.database import SessionLocal
 
 load_dotenv()
@@ -32,7 +33,7 @@ log = logging.getLogger(__name__)
 @task(name="rec-gov-fetch-facilities", retries=2, retry_delay_seconds=30)
 def fetch_facilities(states: list[str], limit: int | None) -> list[str]:
     """Fetch all campground facilities for the given states and return their IDs."""
-    api_key = os.environ["RECREATION_GOV_API_KEY"]
+    api_key = get_env("RECREATION_GOV_API_KEY")
     with (
         httpx.Client(headers={"apikey": api_key}, timeout=30) as client,
         SessionLocal() as db,
@@ -43,7 +44,7 @@ def fetch_facilities(states: list[str], limit: int | None) -> list[str]:
 @task(name="rec-gov-fetch-campsites", retries=2, retry_delay_seconds=30)
 def fetch_campsites(facility_id: str) -> None:
     """Fetch all campsites for a single facility."""
-    api_key = os.environ["RECREATION_GOV_API_KEY"]
+    api_key = get_env("RECREATION_GOV_API_KEY")
     with (
         httpx.Client(headers={"apikey": api_key}, timeout=30) as client,
         SessionLocal() as db,
@@ -54,7 +55,7 @@ def fetch_campsites(facility_id: str) -> None:
 @task(name="rec-gov-fetch-availability", retries=2, retry_delay_seconds=30)
 def fetch_availability(facility_id: str) -> None:
     """Fetch availability for the next N months for a single facility."""
-    api_key = os.environ["RECREATION_GOV_API_KEY"]
+    api_key = get_env("RECREATION_GOV_API_KEY")
     with (
         httpx.Client(headers={"apikey": api_key}, timeout=30) as client,
         SessionLocal() as db,
@@ -65,7 +66,7 @@ def fetch_availability(facility_id: str) -> None:
 @task(name="rec-gov-process-facility", retries=2, retry_delay_seconds=30)
 def process_facility(facility_id: str, availability_only: bool = False) -> None:
     """Process a single facility: fetch campsites (optional) and availability."""
-    api_key = os.environ["RECREATION_GOV_API_KEY"]
+    api_key = get_env("RECREATION_GOV_API_KEY")
     with (
         httpx.Client(headers={"apikey": api_key}, timeout=30) as client,
         SessionLocal() as db,

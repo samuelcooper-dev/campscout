@@ -17,6 +17,7 @@ import time
 import httpx
 from dotenv import load_dotenv
 
+from .env import get_env
 from ..storage.database import SessionLocal
 from ..storage.raw_models import RawNpsAlerts, RawNpsCampground
 from .recreation_gov import REGION_STATES, DEFAULT_REGIONS
@@ -128,7 +129,7 @@ def run(
         states: explicit state list — overrides regions if provided
         limit: max campgrounds to ingest (for testing)
     """
-    api_key = os.environ["NPS_API_KEY"]
+    api_key = get_env("NPS_API_KEY")
 
     if states is None:
         states = []
