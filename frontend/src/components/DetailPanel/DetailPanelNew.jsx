@@ -10,6 +10,7 @@ import { CloseIcon, ExternalLinkIcon, WeatherIcon } from '../shared/Icons.jsx'
 import { getWildlifeIcon, primaryWildlifeGroup } from '../../emblems/wildlifeEmblems.js'
 import { getTerrainColor, getTerrainIcon } from '../../emblems/terrainColors.js'
 import { getActivityIcon } from '../../emblems/activityEmblems.js'
+import { safeHttpUrl, safeHttpUrls } from '../../utils/safeUrl.js'
 import styles from './DetailPanelNew.module.css'
 
 const AMENITY_LABELS = [
@@ -373,9 +374,9 @@ function AvailabilityTab({ availData, availLoading, filters, detail }) {
       )}
 
       {/* Reservation link */}
-      {detail.reservation_url && (
+      {safeHttpUrl(detail.reservation_url) && (
         <a
-          href={detail.reservation_url}
+          href={safeHttpUrl(detail.reservation_url)}
           target="_blank"
           rel="noopener noreferrer"
           className={styles.reserveLink}
@@ -411,7 +412,7 @@ export function DetailPanelNew() {
         <>
           {/* Sticky top: photo gallery + name bar */}
           <div className={styles.stickyTop}>
-            <PhotoGallery urls={detail.photo_urls} />
+            <PhotoGallery urls={safeHttpUrls(detail.photo_urls)} />
             <div className={styles.nameBar}>
               <div className={styles.nameGroup}>
                 <h2 className={styles.name}>{detail.name}</h2>
