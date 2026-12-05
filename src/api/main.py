@@ -7,10 +7,12 @@ Run locally:
 Endpoints are documented at /docs (Swagger) and /redoc.
 """
 import logging
+import os
 
 from dotenv import load_dotenv
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from .routes import alerts, availability, campgrounds, campsites, regions, search, weather
 
@@ -18,17 +20,48 @@ load_dotenv()
 
 log = logging.getLogger(__name__)
 
+# Origins allowed to call the API from a browser. Override on Render with
+# CORS_ALLOW_ORIGINS (comma separated) to add a custom domain or preview URL.
+DEFAULT_CORS_ORIGINS = (
+    "https://campscout-delta.vercel.app,"
+    "http://localhost:5173,"
+    "http://127.0.0.1:5173"
+)
+MAX_BODY_BYTES = 8 * 1024  # the only POST body is a 300 character search query
+
+
+def cors_origins() -> list[str]:
+    raw = os.environ.get("CORS_ALLOW_ORIGINS", DEFAULT_CORS_ORIGINS)
+    return [o.strip().rstrip("/") for o in raw.split(",") if o.strip() and o.strip() != "*"]
+
+
 app = FastAPI(
     title="CampScout API",
     version="0.1.0",
     description="Federal campsite availability, weather, and alerts for SE US.",
 )
 
+
+@app.middleware("http")
+async def security_headers_and_body_limit(request: Request, call_next):
+    length = request.headers.get("content-length")
+    if length and length.isdigit() and int(length) > MAX_BODY_BYTES:
+        response = JSONResponse(status_code=413, content={"detail": "Request body too large"})
+    else:
+        response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["X-Frame-Options"] = "DENY"
+    return response
+
+
+# Added after the function above so CORS is the outermost layer and its headers
+# also appear on 413 and error responses.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=cors_origins(),
     allow_methods=["GET", "POST"],
-    allow_headers=["*"],
+    allow_headers=["Content-Type"],
 )
 
 
