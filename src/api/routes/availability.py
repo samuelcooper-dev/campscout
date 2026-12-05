@@ -27,6 +27,8 @@ router = APIRouter()
 # Cache availability queries — 5 min TTL since availability updates hourly
 _availability_cache: TTLCache = TTLCache(maxsize=128, ttl=300)
 
+MAX_RANGE_DAYS = 366
+
 
 @router.get("/{campground_id}/availability", response_model=AvailabilityResponse)
 def get_availability(
@@ -36,6 +38,11 @@ def get_availability(
     start: Annotated[date, Query(description="Start date (inclusive), ISO format YYYY-MM-DD")],
     end: Annotated[date, Query(description="End date (inclusive), ISO format YYYY-MM-DD")],
 ) -> AvailabilityResponse:
+    if end < start:
+        raise HTTPException(status_code=400, detail="end must be on or after start")
+    if (end - start).days > MAX_RANGE_DAYS:
+        raise HTTPException(status_code=400, detail=f"Date range cannot exceed {MAX_RANGE_DAYS} days")
+
     cache_key = (campground_id, start, end)
     cached = _availability_cache.get(cache_key)
     if cached is not None:

@@ -5,6 +5,7 @@ GET /campgrounds       — filtered list with pagination
 GET /campgrounds/{id}  — single campground detail
 """
 import logging
+import math
 from datetime import datetime, timezone
 from typing import Annotated
 
@@ -33,17 +34,17 @@ _detail_cache: TTLCache = TTLCache(maxsize=256, ttl=60)  # 60 s
 def list_campgrounds(
     response: Response,
     db: Annotated[Session, Depends(get_db)],
-    bbox: Annotated[str | None, Query(description="min_lon,min_lat,max_lon,max_lat")] = None,
+    bbox: Annotated[str | None, Query(max_length=100, description="min_lon,min_lat,max_lon,max_lat")] = None,
     state: Annotated[str | None, Query(max_length=2)] = None,
-    region: str | None = None,
+    region: Annotated[str | None, Query(max_length=32)] = None,
     has_electricity: bool | None = None,
     has_showers: bool | None = None,
     has_toilets: bool | None = None,
     has_drinking_water: bool | None = None,
     pets_allowed: bool | None = None,
-    wildlife_tags: Annotated[str | None, Query(description="Comma-separated tags; campground must contain ALL")] = None,
-    terrain_tags: Annotated[str | None, Query(description="Comma-separated tags; campground must contain ALL")] = None,
-    activity_tags: Annotated[str | None, Query(description="Comma-separated activity tags; campground must contain ALL")] = None,
+    wildlife_tags: Annotated[str | None, Query(max_length=300, description="Comma-separated tags; campground must contain ALL")] = None,
+    terrain_tags: Annotated[str | None, Query(max_length=300, description="Comma-separated tags; campground must contain ALL")] = None,
+    activity_tags: Annotated[str | None, Query(max_length=300, description="Comma-separated activity tags; campground must contain ALL")] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> CampgroundList:
@@ -65,6 +66,12 @@ def list_campgrounds(
             min_lon, min_lat, max_lon, max_lat = (float(p) for p in bbox.split(","))
         except ValueError:
             raise HTTPException(status_code=400, detail="bbox must be 'min_lon,min_lat,max_lon,max_lat'")
+        # float() accepts "nan" and "inf". Reject those. Leaflet can report
+        # longitudes past +-180 when zoomed out, so clamp instead of rejecting.
+        if not all(math.isfinite(v) for v in (min_lon, min_lat, max_lon, max_lat)):
+            raise HTTPException(status_code=400, detail="bbox must be 'min_lon,min_lat,max_lon,max_lat'")
+        min_lon, max_lon = (max(-180.0, min(180.0, v)) for v in (min_lon, max_lon))
+        min_lat, max_lat = (max(-90.0, min(90.0, v)) for v in (min_lat, max_lat))
         query = query.filter(
             Campground.location.isnot(None),
             func.ST_Within(
