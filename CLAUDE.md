@@ -72,6 +72,31 @@ campscout/
   easily-editable data file — not hardcoded inline.
 - Prefer small, composable Prefect tasks over large monolithic ones.
 
+## Development workflow
+
+- Work from `TASKS.md`, one phase at a time, on the branch it names. Make small
+  commits with plain messages that say what changed. Do not push or merge to
+  `main` unless asked.
+- Before calling a phase done, run from `frontend/`: `npm run lint`,
+  `npm run build` and `npm run test:e2e`, and from the repo root
+  `python -m pytest -q`. The e2e tests mock the API (`e2e/fixtures.js`), so
+  they run without the backend; the dev server is started for you because the
+  map handle `window.__campscoutMap` only exists in dev builds.
+- Check UI changes in a real browser against the real API too (Playwright MCP):
+  start uvicorn on 8000 and `npm run dev`. Mocked tests did not catch the map
+  loading only the first 200 campgrounds, because the real API caps `limit` at
+  200 and the mocks did not. When a real check finds a bug, add an e2e test
+  that fails without the fix.
+- Only report a check as passing if you ran it. If something could only be
+  verified with mock data (the real DB has no weather forecast rows right now),
+  say so.
+- Natural-language search calls the Anthropic API. Keep `ANTHROPIC_API_KEY` in
+  `.env` only and never print it. Re-run `scripts/eval_nl_search.py` after any
+  change to the prompt, the tool schema or `keywords.json`, and record the
+  result in `docs/NL_SEARCH.md`.
+- Screenshots for the README live in `docs/screenshots/`. Retake them when the
+  UI they show changes.
+
 ## Environment
 
 Copy `.env.example` to `.env` and fill in:
@@ -91,6 +116,10 @@ The pipeline, API and dashboard are built and deployed.
 - The React frontend in `frontend/` has a home screen with six region cards
   (only Southeast is enabled, see `frontend/src/config/demo.js`) and a
   map-first dashboard with filters and a campground detail panel.
+- The search bar takes a place name or a plain-language description. Longer
+  text goes to `POST /api/search/interpret` (`src/api/routes/search.py`), which
+  returns filter chips the user confirms before they are applied. See
+  `docs/NL_SEARCH.md`.
 - Documentation of data quirks and pipeline fixes is in `docs/`.
 
 See `PROBLEM_STATEMENT.md` for the original MVP scope and `Roadmap.md` for
