@@ -17,8 +17,7 @@ import styles from './MapView.module.css'
 const DEFAULT_CENTER = [33.7490, -84.3880]
 const DEFAULT_ZOOM = 7
 
-// ── Campground marker (single SVG, no overflow issues) ────────────────────
-
+// Campground marker (single SVG, no overflow issues)
 function makeCampgroundSVG(fill, terrainColor, wildlifeIconInner, opacity = 1) {
   const ring = terrainColor
     ? `<circle cx="16" cy="18" r="17" fill="none" stroke="${terrainColor}" stroke-width="3.5" opacity="${opacity * 0.88}"/>`
@@ -54,8 +53,7 @@ function makeCampgroundIcon(cg, isSelected) {
   })
 }
 
-// ── Feature marker (national forest / park) ───────────────────────────────
-
+// Feature marker (national forest / park)
 function makeFeatureIcon(type) {
   const code = FEATURE_CODES[type] ?? ''
   const bg = type === 'np' ? '#4a6e3a' : type === 'nf' ? '#2e6b2e' : '#8b5e3c'
@@ -75,8 +73,7 @@ function makeFeatureIcon(type) {
   })
 }
 
-// ── Feature layer ─────────────────────────────────────────────────────────
-
+// Feature layer
 function FeatureLayer({ minZoom = 7 }) {
   const [zoom, setZoom] = useState(DEFAULT_ZOOM)
   useMapEvents({ zoomend: (e) => setZoom(e.target.getZoom()) })
@@ -95,8 +92,7 @@ function FeatureLayer({ minZoom = 7 }) {
   ))
 }
 
-// ── State name → 2-letter abbreviation ────────────────────────────────────
-
+// State name to 2-letter abbreviation
 const STATE_ABBR = {
   'Alabama': 'AL', 'Alaska': 'AK', 'Arizona': 'AZ', 'Arkansas': 'AR',
   'California': 'CA', 'Colorado': 'CO', 'Connecticut': 'CT', 'Delaware': 'DE',
@@ -114,7 +110,7 @@ const STATE_ABBR = {
   'Puerto Rico': 'PR',
 }
 
-// ── Region bbox mask ───────────────────────────────────────────────────────
+// Region bbox mask
 // Grey everything outside the region's bounding box using a world-minus-bbox
 // polygon. This guarantees markers (which are all inside the bbox) are never
 // rendered on top of grey, regardless of state-boundary precision.
@@ -145,7 +141,7 @@ function RegionBboxMask({ regionData }) {
   )
 }
 
-// ── State glow overlay ─────────────────────────────────────────────────────
+// State glow overlay
 // Amber border glow on region states only — no grey fill (handled by bbox mask above).
 
 function StateGlowOverlay({ regionData }) {
@@ -180,8 +176,7 @@ function StateGlowOverlay({ regionData }) {
   return <GeoJSON key={regionData.id + '-glow'} data={geojson} style={stateStyle} />
 }
 
-// ── Region bounds fitter ───────────────────────────────────────────────────
-
+// Region bounds fitter
 function RegionBoundsFitter({ regionData }) {
   const map = useMap()
 
@@ -194,8 +189,7 @@ function RegionBoundsFitter({ regionData }) {
   return null
 }
 
-// ── Map helpers ───────────────────────────────────────────────────────────
-
+// Map helpers
 function BboxTracker({ onBboxChange }) {
   const map = useMap()
   const firedRef = useRef(false)
@@ -232,8 +226,7 @@ function SearchCenterWatcher() {
   return null
 }
 
-// ── Main component ────────────────────────────────────────────────────────
-
+// Main component
 export function MapView({ campgrounds, dataAsOf, onBboxChange, regionData }) {
   const { selectedId, setSelectedId } = useApp()
 

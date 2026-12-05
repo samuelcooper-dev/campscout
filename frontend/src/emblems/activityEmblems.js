@@ -38,7 +38,7 @@ export const ACTIVITY_TYPES = [
   },
 ]
 
-// ── SVG icon strings ──────────────────────────────────────────────────────
+// SVG icon strings
 // viewBox="0 0 24 24", fill="currentColor", designed for 18×18 display.
 // Simple bold silhouettes — recognizable without reading a label.
 
@@ -97,7 +97,7 @@ const ICONS = {
   </svg>`,
 }
 
-// Build keyword → activity id lookup
+// Build keyword to activity id lookup
 const _kwMap = {}
 for (const a of ACTIVITY_TYPES) {
   for (const kw of a.keywords) _kwMap[kw.toLowerCase()] = a.id

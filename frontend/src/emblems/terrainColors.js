@@ -107,7 +107,7 @@ export function primaryTerrainColor(tags) {
   return null
 }
 
-// ── Landscape SVG icons ────────────────────────────────────────────────────
+// Landscape SVG icons
 // viewBox="0 0 24 24", fill="currentColor" — callers control color via CSS.
 
 const LANDSCAPE_ICONS = {

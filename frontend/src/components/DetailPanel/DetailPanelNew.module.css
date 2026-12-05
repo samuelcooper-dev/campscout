@@ -6,7 +6,7 @@
    - Minimum 16px body text, 14px supporting
 ══════════════════════════════════════════════════════════════════════════ */
 
-/* ── Panel shell ────────────────────────────────────────────────────────── */
+/* Panel shell */
 
 .panel {
   width: var(--detail-width);
@@ -50,7 +50,7 @@
   justify-content: center;
 }
 
-/* ── Sticky top: photo + name bar ──────────────────────────────────────── */
+/* Sticky top: photo + name bar */
 
 .stickyTop {
   flex-shrink: 0;
@@ -109,7 +109,7 @@
   background: var(--color-bg);
 }
 
-/* ── Tabs ───────────────────────────────────────────────────────────────── */
+/* Tabs */
 
 .tabs {
   display: flex;
@@ -143,7 +143,7 @@
   background: rgba(46, 107, 46, 0.05);
 }
 
-/* ── Scrollable body ────────────────────────────────────────────────────── */
+/* Scrollable body */
 
 .body {
   flex: 1;
@@ -157,7 +157,7 @@
   gap: var(--space-lg);  /* Between sections: 24px medium */
 }
 
-/* ── Shared section styling ─────────────────────────────────────────────── */
+/* Shared section styling */
 
 .section {
   display: flex;
@@ -174,7 +174,7 @@
   margin: 0;
 }
 
-/* ── Icon bubble rows (Activities / Landscape / Wildlife) ───────────────── */
+/* Icon bubble rows (Activities / Landscape / Wildlife) */
 
 .bubbleRow {
   display: flex;
@@ -225,7 +225,7 @@
   box-shadow: var(--shadow-sm);
 }
 
-/* ── Amenity chips ──────────────────────────────────────────────────────── */
+/* Amenity chips */
 
 .amenityChips {
   display: flex;
@@ -247,7 +247,7 @@
   box-shadow: var(--shadow-sm);
 }
 
-/* ── Inline processing note ─────────────────────────────────────────────── */
+/* Inline processing note */
 
 .processingInline {
   margin: 0;
@@ -259,7 +259,7 @@
   gap: var(--space-xs);
 }
 
-/* ── Description text ───────────────────────────────────────────────────── */
+/* Description text */
 
 .description {
   font-size: var(--text-base);  /* 16px minimum */
@@ -293,7 +293,7 @@
   color: #fff;
 }
 
-/* ── Compact alerts ─────────────────────────────────────────────────────── */
+/* Compact alerts */
 
 .alertsCompact {
   display: flex;
@@ -338,7 +338,7 @@
   margin: 0;
 }
 
-/* ── Weather Grid (Enhanced 7-day) ──────────────────────────────────────── */
+/* Weather Grid (Enhanced 7-day) */
 
 .staleWarning {
   padding: var(--space-sm) var(--space-md);
@@ -433,7 +433,7 @@
   line-height: var(--leading-normal);
 }
 
-/* ── Availability Status Cards ──────────────────────────────────────────── */
+/* Availability Status Cards */
 
 .availStatusCard {
   display: flex;
@@ -477,7 +477,7 @@
   line-height: var(--leading-normal);
 }
 
-/* ── Sites List ─────────────────────────────────────────────────────────── */
+/* Sites List */
 
 .sitesList {
   display: flex;

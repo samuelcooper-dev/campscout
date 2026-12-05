@@ -1,13 +1,12 @@
 /**
- * Wildlife emblem groups — 7 SVG icons + keyword → group mapping.
+ * Wildlife emblem groups: 7 SVG icons + keyword-to-group mapping.
  * All icons are inline SVG strings; no external files needed.
  *
  * Accessibility: every icon is used with an aria-label or inside a <title>.
  * Color is NEVER the sole indicator — shape/icon always accompanies it.
  */
 
-// ── Keyword → group mapping ────────────────────────────────────────────────
-
+// Keyword to group mapping
 const KEYWORD_TO_GROUP = {
   // Bear
   bear: 'bear', 'black bear': 'bear', 'brown bear': 'bear',
@@ -26,7 +25,7 @@ const KEYWORD_TO_GROUP = {
   owl: 'owl',
 }
 
-// All other wildlife → 'other' (small paw icon)
+// All other wildlife to 'other' (small paw icon)
 
 export const WILDLIFE_PRIORITY = [
   'alligator', 'bear', 'elk', 'eagle', 'owl', 'deer', 'snake', 'firefly', 'other',
@@ -42,7 +41,7 @@ export function primaryWildlifeGroup(tags) {
   return null
 }
 
-// ── SVG icon strings ───────────────────────────────────────────────────────
+// SVG icon strings
 // viewBox="0 0 24 24", designed to render at 16×16 or 20×20.
 // fill="currentColor" so callers control color via CSS.
 

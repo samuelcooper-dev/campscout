@@ -55,7 +55,7 @@
   display: none;
 }
 
-/* ── Header ─────────────────────────────────────────────────────────────── */
+/* Header */
 
 .header {
   display: flex;
@@ -97,7 +97,7 @@
   color: var(--color-text);
 }
 
-/* ── Quick Section (Always Visible) ────────────────────────────────────── */
+/* Quick Section (Always Visible) */
 
 .quickSection {
   padding: var(--space-md);  /* Outer: 16px */
@@ -188,7 +188,7 @@
   box-shadow: 0 0 0 3px rgba(46, 107, 46, 0.1);
 }
 
-/* ── Advanced Section (Collapsible) ────────────────────────────────────── */
+/* Advanced Section (Collapsible) */
 
 .advancedSection {
   border-bottom: var(--border-width) solid var(--color-border);
@@ -233,7 +233,7 @@
   padding-bottom: var(--space-md);
 }
 
-/* ── Sections ───────────────────────────────────────────────────────────── */
+/* Sections */
 
 .section {
   padding: var(--space-md);  /* Outer: 16px */

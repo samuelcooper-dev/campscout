@@ -48,7 +48,7 @@
   flex-shrink: 0;
 }
 
-/* ── Region switcher dropdown ──────────────────────────── */
+/* Region switcher dropdown */
 
 .regionSwitcher {
   position: relative;
@@ -158,13 +158,13 @@
   position: relative;
 }
 
-/* ── Mobile filter FAB ──────────────────────────────────── */
+/* Mobile filter FAB */
 
 .filterFab {
   display: none;
 }
 
-/* ── Mobile breakpoint ──────────────────────────────────── */
+/* Mobile breakpoint */
 
 @media (max-width: 768px) {
   .topBar {

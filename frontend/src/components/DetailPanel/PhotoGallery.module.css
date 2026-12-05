@@ -1,4 +1,4 @@
-/* ── Photo strip ─────────────────────────────────────────────────────────── */
+/* Photo strip */
 
 .stripWrap {
   position: relative;
@@ -38,7 +38,7 @@
   letter-spacing: 0.03em;
 }
 
-/* ── Lightbox ─────────────────────────────────────────────────────────────── */
+/* Lightbox */
 
 .overlay {
   position: fixed;
