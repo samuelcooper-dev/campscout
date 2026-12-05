@@ -8,16 +8,16 @@ import MarkerClusterGroup from 'react-leaflet-cluster'
 import { useApp } from '../../context/AppContext.jsx'
 import { primaryWildlifeGroup, getWildlifeIconInner } from '../../emblems/wildlifeEmblems.js'
 import { primaryTerrainColor } from '../../emblems/terrainColors.js'
-import { SE_FEATURES, FEATURE_ICONS } from '../../data/seFeatures.js'
+import { SE_FEATURES, FEATURE_CODES } from '../../data/seFeatures.js'
 import { FreshnessBadge } from './FreshnessBadge.jsx'
 import { MapLegend } from './MapLegend.jsx'
 import styles from './MapView.module.css'
 
-// Default center (Atlanta) — overridden when a region is selected
+// Default center (Atlanta), replaced when a region is selected
 const DEFAULT_CENTER = [33.7490, -84.3880]
 const DEFAULT_ZOOM = 7
 
-// ── Campground marker (single SVG — no overflow issues) ───────────────────
+// ── Campground marker (single SVG, no overflow issues) ────────────────────
 
 function makeCampgroundSVG(fill, terrainColor, wildlifeIconInner, opacity = 1) {
   const ring = terrainColor
@@ -39,8 +39,8 @@ function makeCampgroundSVG(fill, terrainColor, wildlifeIconInner, opacity = 1) {
 }
 
 function makeCampgroundIcon(cg, isSelected) {
-  const fill = isSelected ? '#2e6b2e' : '#5a5a5a' // Much more grey for unselected
-  const opacity = isSelected ? 1.0 : 0.4 // Fade out unselected markers significantly
+  const fill = isSelected ? '#2e6b2e' : '#5a5a5a'
+  const opacity = isSelected ? 1.0 : 0.4 // unselected markers are faded
   const terrainColor = primaryTerrainColor(cg.terrain_tags)
   const wildlifeGroup = primaryWildlifeGroup(cg.wildlife_tags)
   const wildlifeInner = wildlifeGroup ? getWildlifeIconInner(wildlifeGroup) : null
@@ -57,7 +57,7 @@ function makeCampgroundIcon(cg, isSelected) {
 // ── Feature marker (national forest / park) ───────────────────────────────
 
 function makeFeatureIcon(type) {
-  const emoji = FEATURE_ICONS[type] ?? '📍'
+  const code = FEATURE_CODES[type] ?? ''
   const bg = type === 'np' ? '#4a6e3a' : type === 'nf' ? '#2e6b2e' : '#8b5e3c'
   return L.divIcon({
     html: `<div style="
@@ -67,9 +67,8 @@ function makeFeatureIcon(type) {
       border-radius:50%;
       width:32px;height:32px;
       display:flex;align-items:center;justify-content:center;
-      font-size:16px;
-      box-shadow:0 1px 4px rgba(0,0,0,0.45);
-    ">${emoji}</div>`,
+      font-size:11px;font-weight:700;
+    ">${code}</div>`,
     className: 'feature-marker',
     iconSize: [32, 32],
     iconAnchor: [16, 16],

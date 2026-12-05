@@ -20,17 +20,16 @@ export class ErrorBoundary extends Component {
       return (
         <div className={styles.errorContainer}>
           <div className={styles.errorCard}>
-            <span className={styles.errorIcon} aria-hidden="true">⚠️</span>
             <h2 className={styles.errorTitle}>Something went wrong</h2>
             <p className={styles.errorMessage}>
-              {this.props.fallbackMessage || 'An unexpected error occurred. Please refresh the page to try again.'}
+              {this.props.fallbackMessage || 'An unexpected error occurred. Refresh the page to try again.'}
             </p>
             <button
               className={styles.errorButton}
               onClick={() => window.location.reload()}
               type="button"
             >
-              Refresh Page
+              Refresh page
             </button>
           </div>
         </div>

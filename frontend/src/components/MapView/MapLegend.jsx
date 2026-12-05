@@ -1,8 +1,9 @@
 import { useState } from 'react'
+import { ChevronIcon } from '../shared/Icons.jsx'
 import { WILDLIFE_LEGEND } from '../../emblems/wildlifeEmblems.js'
 import { TERRAIN_LEGEND } from '../../emblems/terrainColors.js'
 import { ACTIVITY_LEGEND } from '../../emblems/activityEmblems.js'
-import { FEATURE_ICONS, FEATURE_LABELS } from '../../data/seFeatures.js'
+import { FEATURE_CODES, FEATURE_LABELS } from '../../data/seFeatures.js'
 import styles from './MapLegend.module.css'
 
 export function MapLegend() {
@@ -17,7 +18,7 @@ export function MapLegend() {
         aria-label="Map legend"
         type="button"
       >
-        <span aria-hidden="true">{open ? '▼' : '▲'}</span> Legend
+        <ChevronIcon direction={open ? 'down' : 'up'} size={14} /> Legend
       </button>
 
       {open && (
@@ -64,11 +65,15 @@ export function MapLegend() {
           </div>
 
           <div className={styles.section}>
-            <h4 className={styles.heading}>Campground Markers</h4>
+            <h4 className={styles.heading}>Campground markers</h4>
             <div className={styles.markerKey}>
-              <span className={styles.tentOrange} aria-hidden="true">⛺</span>
+              <svg className={styles.tentUnselected} width="18" height="18" viewBox="0 0 32 32" aria-hidden="true">
+                <polygon points="16,3 30,28 2,28" />
+              </svg>
               <span className={styles.keyLabel}>Unselected</span>
-              <span className={styles.tentGreen} aria-hidden="true">⛺</span>
+              <svg className={styles.tentSelected} width="18" height="18" viewBox="0 0 32 32" aria-hidden="true">
+                <polygon points="16,3 30,28 2,28" />
+              </svg>
               <span className={styles.keyLabel}>Selected</span>
             </div>
           </div>
@@ -90,11 +95,11 @@ export function MapLegend() {
           </div>
 
           <div className={styles.section}>
-            <h4 className={styles.heading}>Protected Lands</h4>
+            <h4 className={styles.heading}>Protected lands</h4>
             <div className={styles.terrains}>
-              {Object.entries(FEATURE_ICONS).map(([type, emoji]) => (
+              {Object.entries(FEATURE_CODES).map(([type, code]) => (
                 <div key={type} className={styles.terrainItem}>
-                  <span style={{ fontSize: 15 }} aria-hidden="true">{emoji}</span>
+                  <span className={styles.featureCode} aria-hidden="true">{code}</span>
                   <span className={styles.terrainLabel}>{FEATURE_LABELS[type]}</span>
                 </div>
               ))}

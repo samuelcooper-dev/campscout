@@ -115,11 +115,6 @@
   margin-bottom: var(--space-md);  /* Label-to-content: 16px default */
 }
 
-.quickIcon {
-  font-size: var(--text-base);
-  line-height: 1;
-}
-
 /* Amenity chips */
 .amenityChips {
   display: flex;
@@ -156,11 +151,6 @@
   border-color: var(--color-primary);
   color: #fff;
   box-shadow: var(--shadow-md);
-}
-
-.chipIcon {
-  font-size: var(--text-base);
-  line-height: 1;
 }
 
 .chipLabel {
@@ -222,11 +212,6 @@
   background: rgba(0,0,0,0.05);
 }
 
-.advancedIcon {
-  font-size: var(--text-base);
-  line-height: 1;
-}
-
 .advancedLabel {
   flex: 1;
   font-size: var(--text-sm);
@@ -235,7 +220,7 @@
 }
 
 .chevron {
-  font-size: var(--text-xs);
+  display: flex;
   color: var(--color-text-muted);
   transition: transform 0.2s;
 }
@@ -284,12 +269,6 @@
   width: 18px;
   height: 18px;
   cursor: pointer;
-  flex-shrink: 0;
-}
-
-.checkIcon {
-  font-size: 18px;
-  line-height: 1;
   flex-shrink: 0;
 }
 

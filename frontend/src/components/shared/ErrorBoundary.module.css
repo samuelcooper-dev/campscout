@@ -21,12 +21,6 @@
   text-align: center;
 }
 
-.errorIcon {
-  font-size: 48px;
-  line-height: 1;
-  opacity: 0.9;
-}
-
 .errorTitle {
   font-size: 24px;
   font-weight: 700;

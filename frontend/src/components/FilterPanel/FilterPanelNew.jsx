@@ -6,21 +6,22 @@ import { WILDLIFE_TAGS, LANDSCAPE_TAGS, ACTIVITY_TAGS } from '../../constants/ta
 import { WILDLIFE_LEGEND, primaryWildlifeGroup } from '../../emblems/wildlifeEmblems.js'
 import { TERRAIN_LEGEND } from '../../emblems/terrainColors.js'
 import { ACTIVITY_LEGEND } from '../../emblems/activityEmblems.js'
+import { ChevronIcon } from '../shared/Icons.jsx'
 import styles from './FilterPanelNew.module.css'
 
 const QUICK_AMENITIES = [
-  { key: 'has_electricity', label: 'Electricity', icon: '⚡' },
-  { key: 'pets_allowed', label: 'Pet-Friendly', icon: '🐕' },
-  { key: 'has_showers', label: 'Showers', icon: '🚿' },
-  { key: 'has_drinking_water', label: 'Water', icon: '💧' },
+  { key: 'has_electricity', label: 'Electricity' },
+  { key: 'pets_allowed', label: 'Pet friendly' },
+  { key: 'has_showers', label: 'Showers' },
+  { key: 'has_drinking_water', label: 'Water' },
 ]
 
 const ALL_AMENITIES = [
-  { key: 'has_electricity', label: 'Electricity', icon: '⚡' },
-  { key: 'has_showers', label: 'Showers', icon: '🚿' },
-  { key: 'has_toilets', label: 'Flush Toilets', icon: '🚽' },
-  { key: 'has_drinking_water', label: 'Drinking Water', icon: '💧' },
-  { key: 'pets_allowed', label: 'Dog Friendly', icon: '🐕' },
+  { key: 'has_electricity', label: 'Electricity' },
+  { key: 'has_showers', label: 'Showers' },
+  { key: 'has_toilets', label: 'Flush toilets' },
+  { key: 'has_drinking_water', label: 'Drinking water' },
+  { key: 'pets_allowed', label: 'Dog friendly' },
 ]
 
 export function FilterPanelNew({ open = true }) {
@@ -41,23 +42,21 @@ export function FilterPanelNew({ open = true }) {
         </button>
       </div>
 
-      {/* ═══ QUICK FILTERS (Always Visible) ═══ */}
+      {/* Quick filters, always visible */}
       <div className={styles.quickSection}>
         <div className={styles.quickLabel}>
-          <span className={styles.quickIcon}>⭐</span>
-          <span>Quick Filters</span>
+          <span>Quick filters</span>
         </div>
 
         {/* Amenities - Compact chips */}
         <div className={styles.amenityChips}>
-          {QUICK_AMENITIES.map(({ key, label, icon }) => (
+          {QUICK_AMENITIES.map(({ key, label }) => (
             <button
               key={key}
               className={`${styles.chip} ${filters[key] ? styles.chipActive : ''}`}
               onClick={() => setFilter(key, !filters[key])}
               type="button"
             >
-              <span className={styles.chipIcon}>{icon}</span>
               <span className={styles.chipLabel}>{label}</span>
             </button>
           ))}
@@ -65,7 +64,7 @@ export function FilterPanelNew({ open = true }) {
 
         {/* Dates */}
         <div className={styles.dateSection}>
-          <label className={styles.dateLabel}>Arrival Date</label>
+          <label className={styles.dateLabel}>Arrival date</label>
           <DatePicker
             selected={filters.availStart}
             onChange={(d) => setFilter('availStart', d)}
@@ -78,7 +77,7 @@ export function FilterPanelNew({ open = true }) {
             popperPlacement="bottom-start"
           />
 
-          <label className={styles.dateLabel}>Departure Date</label>
+          <label className={styles.dateLabel}>Departure date</label>
           <DatePicker
             selected={filters.availEnd}
             onChange={(d) => setFilter('availEnd', d)}
@@ -93,7 +92,7 @@ export function FilterPanelNew({ open = true }) {
         </div>
       </div>
 
-      {/* ═══ ADVANCED FILTERS (Collapsible) ═══ */}
+      {/* Advanced filters, collapsible */}
       <div className={styles.advancedSection}>
         <button
           className={styles.advancedToggle}
@@ -101,26 +100,24 @@ export function FilterPanelNew({ open = true }) {
           type="button"
           aria-expanded={advancedOpen}
         >
-          <span className={styles.advancedIcon}>⚙️</span>
-          <span className={styles.advancedLabel}>Advanced Filters</span>
+          <span className={styles.advancedLabel}>Advanced filters</span>
           <span className={`${styles.chevron} ${advancedOpen ? styles.chevronOpen : ''}`}>
-            ▼
+            <ChevronIcon direction="down" size={16} />
           </span>
         </button>
 
         {advancedOpen && (
           <div className={styles.advancedContent}>
-            {/* All Amenities */}
+            {/* All amenities */}
             <section className={styles.section}>
-              <h3 className={styles.sectionTitle}>All Amenities</h3>
-              {ALL_AMENITIES.map(({ key, label, icon }) => (
+              <h3 className={styles.sectionTitle}>All amenities</h3>
+              {ALL_AMENITIES.map(({ key, label }) => (
                 <label key={key} className={styles.checkLabel}>
                   <input
                     type="checkbox"
                     checked={filters[key]}
                     onChange={(e) => setFilter(key, e.target.checked)}
                   />
-                  <span className={styles.checkIcon}>{icon}</span>
                   <span>{label}</span>
                 </label>
               ))}

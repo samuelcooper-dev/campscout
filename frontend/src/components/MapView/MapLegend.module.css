@@ -17,7 +17,6 @@
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
-  box-shadow: 0 1px 4px rgba(0,0,0,0.35);
   min-height: 30px;
 }
 
@@ -35,7 +34,6 @@
   color: #e8dfc8;
   border-radius: 8px;
   padding: 12px;
-  box-shadow: 0 2px 10px rgba(0,0,0,0.4);
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -46,9 +44,7 @@
 .heading {
   font-size: 10px;
   font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: #b8a882;
+    color: #b8a882;
   margin: 0;
 }
 
@@ -116,8 +112,18 @@
   gap: 8px;
 }
 
-.tentOrange { font-size: 16px; filter: sepia(1) saturate(3) hue-rotate(-10deg); }
-.tentGreen  { font-size: 16px; filter: sepia(1) saturate(3) hue-rotate(90deg) brightness(0.7); }
+.tentUnselected { fill: #5a5a5a; stroke: #e8dfc8; stroke-width: 1.5; }
+.tentSelected   { fill: #2e6b2e; stroke: #e8dfc8; stroke-width: 1.5; }
+
+.featureCode {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  font-size: 10px;
+  font-weight: 700;
+  color: #e8dfc8;
+}
 
 .keyLabel {
   font-size: 11px;

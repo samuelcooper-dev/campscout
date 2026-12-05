@@ -53,14 +53,15 @@ export const SE_FEATURES = [
   { id: 'homochitto-nf', name: 'Homochitto NF', type: 'nf', lat: 31.40, lon: -90.95 },
 ]
 
-export const FEATURE_ICONS = {
-  nf: '🌲',  // National Forest
-  np: '🏔',  // National Park
-  nr: '🏞',  // National Recreation Area / Monument
+// Short text codes shown inside feature markers on the map
+export const FEATURE_CODES = {
+  nf: 'NF',  // National Forest
+  np: 'NP',  // National Park
+  nr: 'NR',  // National Recreation Area / Monument
 }
 
 export const FEATURE_LABELS = {
   nf: 'National Forest',
   np: 'National Park',
-  nr: 'Natl Recreation Area',
+  nr: 'National Recreation Area',
 }

@@ -35,8 +35,6 @@
   cursor: pointer;
   flex-shrink: 0;
   transition: background 0.15s;
-  /* Subtle text shadow for depth */
-  text-shadow: 1px 1px 2px rgba(0, 0, 0, 0.2);
 }
 
 .logo:hover {
@@ -89,7 +87,7 @@
 }
 
 .chevron {
-  font-size: 11px;
+  display: flex;
   opacity: 0.75;
   transition: transform 0.18s;
 }
@@ -138,11 +136,6 @@
   font-weight: 700;
 }
 
-.dropdownIcon {
-  font-size: 15px;
-  line-height: 1;
-}
-
 .loadingDot {
   width: 8px;
   height: 8px;
@@ -186,30 +179,30 @@
   .filterFab {
     display: flex;
     position: fixed;
-    bottom: 24px; /* Increased from 20px per 4-point grid */
+    bottom: 24px;
     left: 50%;
     transform: translateX(-50%);
     z-index: 500;
     align-items: center;
-    gap: 8px; /* Increased from 6px per 4-point grid */
-    padding: 14px 24px; /* Increased from 10px 20px for 44px+ touch target */
+    gap: 8px;
+    padding: 14px 24px;
     background: var(--color-primary);
     color: #fff;
-    font-size: 14px; /* Increased from 13px for better readability */
+    font-size: 14px;
     font-weight: 700;
     border: none;
-    border-radius: 28px; /* Increased from 24px for better proportion */
-    box-shadow: 0 6px 20px rgba(0,0,0,0.45); /* Increased shadow */
+    border-radius: 28px;
+    box-shadow: 0 6px 20px rgba(0,0,0,0.45);
     cursor: pointer;
     white-space: nowrap;
     transition: background 0.18s, box-shadow 0.18s, transform 0.15s;
-    min-height: 48px; /* Ensure 44px+ touch target */
+    min-height: 48px; /* 44px+ touch target */
   }
 
   .filterFab:hover {
     background: #357535;
     box-shadow: 0 8px 24px rgba(0,0,0,0.55);
-    transform: translateX(-50%) translateY(-2px); /* Add lift on hover */
+    transform: translateX(-50%) translateY(-2px);
   }
 
   .filterFab:active {

@@ -7,25 +7,17 @@ import { DetailPanelNew as DetailPanel } from './components/DetailPanel/DetailPa
 import { HomePageNew as HomePage } from './components/HomePage/HomePageNew.jsx'
 import { ErrorBoundary } from './components/shared/ErrorBoundary.jsx'
 import { useCampgrounds } from './hooks/useCampgrounds.js'
+import { ChevronIcon, FilterIcon } from './components/shared/Icons.jsx'
 import { fetchRegions } from './api/client.js'
 import { isRegionEnabled } from './config/demo.js'
 import styles from './App.module.css'
-
-const REGION_ICONS = {
-  southeast:   '🌿',
-  northeast:   '🍂',
-  great_lakes: '🌊',
-  plains:      '🌾',
-  mountain:    '⛰️',
-  pacific_west:'🌲',
-}
 
 function RegionSwitcher({ allRegions }) {
   const { selectedRegion, setSelectedRegion } = useApp()
   const [open, setOpen] = useState(false)
   const ref = useRef(null)
 
-  // Filter to only show enabled regions in demo mode
+  // Only list regions that are enabled
   const enabledRegions = allRegions.filter((r) => isRegionEnabled(r.id))
   const current = enabledRegions.find((r) => r.id === selectedRegion)
 
@@ -45,11 +37,10 @@ function RegionSwitcher({ allRegions }) {
 
   if (!enabledRegions.length) return null
 
-  // Hide switcher if only one region is enabled
+  // With only one enabled region, show a plain label instead of a dropdown
   if (enabledRegions.length === 1) {
     return (
       <div className={styles.regionLabel}>
-        <span>{REGION_ICONS[selectedRegion] ?? '📍'}</span>
         <span>{current?.name ?? 'Region'}</span>
       </div>
     )
@@ -64,9 +55,10 @@ function RegionSwitcher({ allRegions }) {
         aria-haspopup="listbox"
         type="button"
       >
-        <span>{REGION_ICONS[selectedRegion] ?? '📍'}</span>
         <span>{current?.name ?? 'Region'}</span>
-        <span className={`${styles.chevron} ${open ? styles.chevronOpen : ''}`}>▾</span>
+        <span className={`${styles.chevron} ${open ? styles.chevronOpen : ''}`}>
+          <ChevronIcon direction="down" size={14} />
+        </span>
       </button>
 
       {open && (
@@ -80,7 +72,6 @@ function RegionSwitcher({ allRegions }) {
               aria-selected={r.id === selectedRegion}
               type="button"
             >
-              <span className={styles.dropdownIcon}>{REGION_ICONS[r.id] ?? '📍'}</span>
               <span>{r.name}</span>
             </button>
           ))}
@@ -138,7 +129,8 @@ function Dashboard({ regionData, allRegions }) {
         type="button"
         aria-label="Toggle filters"
       >
-        ⚙ {filterOpen ? 'Close Filters' : 'Filters'}
+        <FilterIcon size={18} />
+        {filterOpen ? 'Close filters' : 'Filters'}
       </button>
     </div>
   )

@@ -1,11 +1,9 @@
 import { createPortal } from 'react-dom'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { CloseIcon, ChevronIcon } from '../shared/Icons.jsx'
 import styles from './PhotoGallery.module.css'
 
 export function PhotoGallery({ urls }) {
-  // Early return BEFORE any hooks to avoid React hooks count mismatch
-  if (!urls?.length) return null
-
   const [index, setIndex] = useState(0)
   const [lightbox, setLightbox] = useState(false)
   const stripRef = useRef(null)
@@ -38,21 +36,23 @@ export function PhotoGallery({ urls }) {
     requestAnimationFrame(() => scrollToIndex(indexRef.current))
   }
 
+  const count = urls?.length ?? 0
+
   const prev = useCallback(() => {
     setIndex(i => {
-      const next = (i - 1 + urls.length) % urls.length
+      const next = (i - 1 + count) % count
       indexRef.current = next
       return next
     })
-  }, [urls.length])
+  }, [count])
 
   const next = useCallback(() => {
     setIndex(i => {
-      const next = (i + 1) % urls.length
+      const next = (i + 1) % count
       indexRef.current = next
       return next
     })
-  }, [urls.length])
+  }, [count])
 
   // Keyboard nav while lightbox is open — uses ref so no stale closures
   useEffect(() => {
@@ -65,6 +65,9 @@ export function PhotoGallery({ urls }) {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [lightbox, prev, next])
+
+  // Hooks must run on every render, so this early return comes after them.
+  if (!count) return null
 
   return (
     <>
@@ -90,7 +93,7 @@ export function PhotoGallery({ urls }) {
 
         {/* Hint badge */}
         <div className={styles.hint} aria-hidden="true">
-          {urls.length > 1 ? `${index + 1} / ${urls.length}  ↔ tap` : '⤢ tap to enlarge'}
+          {urls.length > 1 ? `${index + 1} of ${urls.length}, tap to enlarge` : 'Tap to enlarge'}
         </div>
       </div>
 
@@ -108,7 +111,9 @@ export function PhotoGallery({ urls }) {
             onClick={closeLightbox}
             aria-label="Close photo viewer"
             type="button"
-          >✕</button>
+          >
+            <CloseIcon size={20} />
+          </button>
 
           <img
             src={urls[index]}
@@ -124,15 +129,19 @@ export function PhotoGallery({ urls }) {
                 onClick={e => { e.stopPropagation(); prev() }}
                 aria-label="Previous photo"
                 type="button"
-              >‹</button>
+              >
+                <ChevronIcon direction="left" size={24} />
+              </button>
               <button
                 className={`${styles.navBtn} ${styles.navRight}`}
                 onClick={e => { e.stopPropagation(); next() }}
                 aria-label="Next photo"
                 type="button"
-              >›</button>
+              >
+                <ChevronIcon direction="right" size={24} />
+              </button>
               <div className={styles.lightboxCounter} aria-live="polite">
-                {index + 1} / {urls.length}
+                {index + 1} of {urls.length}
               </div>
             </>
           )}

@@ -90,6 +90,9 @@
 }
 
 .closeBtn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
   background: none;
   border: none;
   font-size: var(--text-base);
@@ -242,11 +245,6 @@
   font-size: var(--text-sm);
   font-weight: 600;
   box-shadow: var(--shadow-sm);
-}
-
-.amenityIcon {
-  font-size: var(--text-sm);
-  line-height: 1;
 }
 
 /* ── Inline processing note ─────────────────────────────────────────────── */
@@ -413,8 +411,9 @@
 .wxCardEmoji {
   grid-column: 2;
   grid-row: 1;
-  font-size: var(--text-xl);
-  line-height: 1;
+  display: flex;
+  align-items: center;
+  color: var(--color-accent);
 }
 
 .wxCardTemp {
@@ -455,13 +454,6 @@
 .availStatusNone {
   background: rgba(0,0,0,0.02);
   border-color: var(--color-border);
-}
-
-.availIcon {
-  flex-shrink: 0;
-  font-size: var(--text-xl);
-  line-height: 1;
-  margin-top: 2px;
 }
 
 .availText {

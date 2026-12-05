@@ -6,34 +6,20 @@ import { useAlerts } from '../../hooks/useAlerts.js'
 import { useAvailability } from '../../hooks/useAvailability.js'
 import { LoadingSpinner } from '../shared/LoadingSpinner.jsx'
 import { PhotoGallery } from './PhotoGallery.jsx'
+import { CloseIcon, ExternalLinkIcon, WeatherIcon } from '../shared/Icons.jsx'
 import { getWildlifeIcon, primaryWildlifeGroup } from '../../emblems/wildlifeEmblems.js'
 import { getTerrainColor, getTerrainIcon } from '../../emblems/terrainColors.js'
 import { getActivityIcon } from '../../emblems/activityEmblems.js'
 import styles from './DetailPanelNew.module.css'
 
 const AMENITY_LABELS = [
-  { key: 'has_electricity', label: 'Electricity', icon: '⚡' },
-  { key: 'has_showers', label: 'Showers', icon: '🚿' },
-  { key: 'has_toilets', label: 'Flush Toilets', icon: '🚽' },
-  { key: 'has_drinking_water', label: 'Drinking Water', icon: '💧' },
-  { key: 'pets_allowed', label: 'Dog Friendly', icon: '🐕' },
-  { key: 'ada_accessible', label: 'ADA Accessible', icon: '♿' },
+  { key: 'has_electricity', label: 'Electricity' },
+  { key: 'has_showers', label: 'Showers' },
+  { key: 'has_toilets', label: 'Flush toilets' },
+  { key: 'has_drinking_water', label: 'Drinking water' },
+  { key: 'pets_allowed', label: 'Dog friendly' },
+  { key: 'ada_accessible', label: 'ADA accessible' },
 ]
-
-/** Map NOAA short_forecast text → weather emoji */
-function wxEmoji(forecast) {
-  if (!forecast) return '🌤️'
-  const f = forecast.toLowerCase()
-  if (f.includes('thunder') || f.includes('storm')) return '⛈️'
-  if (f.includes('snow') || f.includes('wintry') || f.includes('blizzard')) return '🌨️'
-  if (f.includes('fog') || f.includes('hazy') || f.includes('smoke')) return '🌫️'
-  if (f.includes('rain') || f.includes('shower') || f.includes('drizzle')) return '🌧️'
-  if (f.includes('overcast') || f.includes('cloudy')) return '☁️'
-  if (f.includes('mostly sunny') || f.includes('partly')) return '⛅'
-  if (f.includes('sunny') || f.includes('clear')) return '☀️'
-  if (f.includes('wind') || f.includes('breezy')) return '💨'
-  return '🌤️'
-}
 
 /** Small icon bubble: SVG inside a circle, tooltip label */
 function IconBubble({ icon, label, dotColor }) {
@@ -116,7 +102,7 @@ function OverviewTab({ detail, alerts }) {
             ))}
           </div>
         ) : (
-          <p className={styles.processingInline}><span aria-hidden="true">⚙</span> Being processed</p>
+          <p className={styles.processingInline}>Being processed</p>
         )}
       </section>
 
@@ -133,7 +119,7 @@ function OverviewTab({ detail, alerts }) {
             ))}
           </div>
         ) : (
-          <p className={styles.processingInline}><span aria-hidden="true">⚙</span> Being processed</p>
+          <p className={styles.processingInline}>Being processed</p>
         )}
       </section>
 
@@ -147,7 +133,7 @@ function OverviewTab({ detail, alerts }) {
             ))}
           </div>
         ) : (
-          <p className={styles.processingInline}><span aria-hidden="true">⚙</span> Being processed</p>
+          <p className={styles.processingInline}>Being processed</p>
         )}
       </section>
 
@@ -156,17 +142,16 @@ function OverviewTab({ detail, alerts }) {
         <h3 className={styles.sectionTitle}>Amenities</h3>
         {AMENITY_LABELS.some(({ key }) => detail[key]) ? (
           <div className={styles.amenityChips}>
-            {AMENITY_LABELS.map(({ key, label, icon }) =>
+            {AMENITY_LABELS.map(({ key, label }) =>
               detail[key] ? (
                 <span key={key} className={styles.amenityChip}>
-                  <span className={styles.amenityIcon}>{icon}</span>
                   <span>{label}</span>
                 </span>
               ) : null
             )}
           </div>
         ) : (
-          <p className={styles.processingInline}><span aria-hidden="true">⚙</span> Being processed</p>
+          <p className={styles.processingInline}>Being processed</p>
         )}
       </section>
 
@@ -200,7 +185,7 @@ function WeatherTab({ weatherRows, isStale }) {
     return (
       <div className={styles.tabContent}>
         <p className={styles.processingInline}>
-          <span aria-hidden="true">⚙</span> Weather data being processed — check back soon.
+          Weather data is still being processed. Check back soon.
         </p>
       </div>
     )
@@ -235,9 +220,9 @@ function WeatherTab({ weatherRows, isStale }) {
               <div className={styles.wxCardPeriod}>
                 <span className={styles.wxCardLabel}>Day</span>
                 <span className={styles.wxCardEmoji} aria-hidden="true">
-                  {day ? wxEmoji(day.short_forecast) : '—'}
+                  {day && <WeatherIcon forecast={day.short_forecast} />}
                 </span>
-                <span className={styles.wxCardTemp}>{day ? `${day.temperature_f}°F` : '—'}</span>
+                <span className={styles.wxCardTemp}>{day ? `${day.temperature_f}°F` : 'n/a'}</span>
                 {day?.short_forecast && (
                   <span className={styles.wxCardForecast}>{day.short_forecast}</span>
                 )}
@@ -247,9 +232,9 @@ function WeatherTab({ weatherRows, isStale }) {
               <div className={styles.wxCardPeriod}>
                 <span className={styles.wxCardLabel}>Night</span>
                 <span className={styles.wxCardEmoji} aria-hidden="true">
-                  {night ? wxEmoji(night.short_forecast) : '—'}
+                  {night && <WeatherIcon forecast={night.short_forecast} />}
                 </span>
-                <span className={styles.wxCardTemp}>{night ? `${night.temperature_f}°F` : '—'}</span>
+                <span className={styles.wxCardTemp}>{night ? `${night.temperature_f}°F` : 'n/a'}</span>
                 {night?.short_forecast && (
                   <span className={styles.wxCardForecast}>{night.short_forecast}</span>
                 )}
@@ -264,45 +249,42 @@ function WeatherTab({ weatherRows, isStale }) {
 
 /** Availability Tab Content */
 function AvailabilityTab({ availData, availLoading, filters, detail }) {
-  // No campsite records at all — walk-in / primitive / not yet ingested
+  // No campsite records at all: walk-in, primitive, or not yet ingested
   if (availData?.no_data) {
     return (
       <div className={styles.tabContent}>
         <div className={styles.availStatusCard}>
-          <span className={styles.availIcon} aria-hidden="true">📞</span>
           <div className={styles.availText}>
-            <strong>Contact the Ranger Station</strong>
-            <p>No online reservation data — walk-in or call ahead for availability</p>
+            <strong>Contact the ranger station</strong>
+            <p>No online reservation data. Walk in or call ahead for availability.</p>
           </div>
         </div>
       </div>
     )
   }
 
-  // Campsites exist but availability hasn't been synced yet
+  // Campsites exist but availability has not been synced yet
   if (availData?.syncing) {
     return (
       <div className={styles.tabContent}>
         <div className={styles.availStatusCard}>
-          <span className={styles.availIcon} aria-hidden="true">⏳</span>
           <div className={styles.availText}>
             <strong>Availability syncing</strong>
-            <p>Data is being loaded — check back soon</p>
+            <p>Data is being loaded. Check back soon.</p>
           </div>
         </div>
       </div>
     )
   }
 
-  // Walk-in / primitive — all campsites require hiking in
+  // Walk-in or primitive: all campsites require hiking in
   if (availData?.walk_in_only) {
     return (
       <div className={styles.tabContent}>
         <div className={styles.availStatusCard}>
-          <span className={styles.availIcon} aria-hidden="true">🥾</span>
           <div className={styles.availText}>
-            <strong>Walk-in / Primitive Site</strong>
-            <p>No vehicle access to campsite — hike in and claim your spot. No reservation needed, call ahead to confirm availability.</p>
+            <strong>Walk-in or primitive site</strong>
+            <p>No vehicle access to the campsite. Hike in and claim a spot. No reservation is needed, but call ahead to confirm availability.</p>
           </div>
         </div>
       </div>
@@ -314,10 +296,9 @@ function AvailabilityTab({ availData, availLoading, filters, detail }) {
     return (
       <div className={styles.tabContent}>
         <div className={styles.availStatusCard}>
-          <span className={styles.availIcon} aria-hidden="true">🥾</span>
           <div className={styles.availText}>
-            <strong>First Come, First Serve</strong>
-            <p>No online reservations — contact the ranger station for availability</p>
+            <strong>First come, first served</strong>
+            <p>No online reservations. Contact the ranger station for availability.</p>
           </div>
         </div>
       </div>
@@ -329,7 +310,6 @@ function AvailabilityTab({ availData, availLoading, filters, detail }) {
     return (
       <div className={styles.tabContent}>
         <div className={styles.availStatusCard}>
-          <span className={styles.availIcon} aria-hidden="true">📅</span>
           <div className={styles.availText}>
             <strong>Select dates to check availability</strong>
             <p>Use the filter panel to set your arrival and departure dates</p>
@@ -354,14 +334,11 @@ function AvailabilityTab({ availData, availLoading, filters, detail }) {
     <div className={styles.tabContent}>
       {/* Status summary */}
       <div className={`${styles.availStatusCard} ${count > 0 ? styles.availStatusGood : styles.availStatusNone}`}>
-        <span className={styles.availIcon} aria-hidden="true">
-          {count > 0 ? '✓' : '✕'}
-        </span>
         <div className={styles.availText}>
           <strong>{count > 0 ? `${count} site${count !== 1 ? 's' : ''} available` : 'No sites available'}</strong>
           <p>
             {new Date(filters.availStart).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
-            {' – '}
+            {' to '}
             {new Date(filters.availEnd).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
           </p>
         </div>
@@ -370,7 +347,7 @@ function AvailabilityTab({ availData, availLoading, filters, detail }) {
       {/* Available sites list */}
       {count > 0 && sites.length > 0 && (
         <div className={styles.sitesList}>
-          <h3 className={styles.sectionTitle}>Available Sites</h3>
+          <h3 className={styles.sectionTitle}>Available sites</h3>
           {sites.map((site, idx) => (
             <div key={idx} className={styles.siteCard}>
               <div className={styles.siteHeader}>
@@ -403,7 +380,7 @@ function AvailabilityTab({ availData, availLoading, filters, detail }) {
           rel="noopener noreferrer"
           className={styles.reserveLink}
         >
-          Reserve on Recreation.gov →
+          Reserve on Recreation.gov <ExternalLinkIcon size={14} />
         </a>
       )}
     </div>
@@ -447,7 +424,9 @@ export function DetailPanelNew() {
                 onClick={() => setSelectedId(null)}
                 aria-label="Close"
                 type="button"
-              >✕</button>
+              >
+                <CloseIcon size={18} />
+              </button>
             </div>
           </div>
 
