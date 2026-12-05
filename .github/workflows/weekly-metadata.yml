@@ -1,0 +1,50 @@
+name: Weekly Metadata Sync
+
+on:
+  schedule:
+    # Sundays at 03:00 UTC, away from the daily sync windows
+    - cron: '0 3 * * 0'
+  workflow_dispatch:
+
+concurrency:
+  group: daily-sync
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  sync-metadata:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - name: Sync metadata for all regions
+        run: python -m src.flows.pipeline --national
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          RECREATION_GOV_API_KEY: ${{ secrets.RECREATION_GOV_API_KEY }}
+          NPS_API_KEY: ${{ secrets.NPS_API_KEY }}
+          NOAA_USER_AGENT: ${{ secrets.NOAA_USER_AGENT }}
+          PREFECT_API_URL: ""
+
+      - name: Open an issue if the sync failed
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh issue create \
+            --repo "${{ github.repository }}" \
+            --title "Weekly metadata sync failed" \
+            --body "The weekly metadata sync failed or timed out. Run: ${RUN_URL}"

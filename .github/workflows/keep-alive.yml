@@ -10,8 +10,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Ping API
+        env:
+          API_URL: ${{ secrets.RENDER_API_URL }}
         run: |
-          curl -sf "${{ secrets.RENDER_API_URL }}/api/regions" \
-            -o /dev/null \
-            --max-time 30 \
-            && echo "OK" || echo "Server may be cold-starting, that's fine"
+          # A cold start can take a while, so retry before failing the run.
+          for attempt in 1 2 3; do
+            if curl -sf "${API_URL}/api/regions" -o /dev/null --max-time 60; then
+              echo "OK"
+              exit 0
+            fi
+            echo "Ping failed (attempt ${attempt}), retrying"
+            sleep 20
+          done
+          echo "::error::API did not respond after 3 attempts"
+          exit 1
