@@ -97,6 +97,16 @@ def _raw_query(db: Session, model, since: datetime | None):
     return q.order_by(model.fetched_at.asc(), model.id.asc())
 
 
+def _delete_raw(db: Session, model, ids: Iterable[int]) -> None:
+    """Delete raw rows that have been transformed; the raw layer only holds unprocessed data."""
+    ids = list(ids)
+    for chunk in _chunks(ids, 1000):
+        db.query(model).filter(model.id.in_(chunk)).delete(synchronize_session=False)
+    db.commit()
+    if ids:
+        log.info("Deleted %d transformed rows from %s", len(ids), model.__tablename__)
+
+
 def _region_of_facility(payload: dict) -> str | None:
     addrs = payload.get("FACILITYADDRESS") or []
     state = addrs[0].get("AddressStateCode") if addrs else None
@@ -118,14 +128,16 @@ def transform_campgrounds(db: Session, region: str | None = None, since: datetim
 
     # Rows are oldest first; walk newest first and keep the first one seen per facility.
     seen_fids: set[str] = set()
+    consumed: list[int] = []
     for row in reversed(rows):
         f = row.payload
         fid = f["FacilityID"]
+        if region and _region_of_facility(f) != region:
+            continue
+        consumed.append(row.id)
         if fid in seen_fids:
             continue
         seen_fids.add(fid)
-        if region and _region_of_facility(f) != region:
-            continue
 
         cg = existing.get(fid)
         if cg is None:
@@ -167,6 +179,7 @@ def transform_campgrounds(db: Session, region: str | None = None, since: datetim
 
     db.commit()
     log.info("Campgrounds table: %d rows", db.query(Campground).count())
+    _delete_raw(db, RawRecFacility, consumed)
 
 
 # ---------------------------------------------------------------------------
@@ -307,10 +320,15 @@ def transform_campsites(db: Session, region: str | None = None, since: datetime 
         for fid, cid, rid in db.query(Campground.rec_facility_id, Campground.id, Campground.region_id).all()
     }
 
-    # Newest payload per facility wins.
+    # Newest payload per facility wins. Rows we process (or can safely discard) are
+    # deleted at the end; rows of other regions are left for their own run.
     latest: dict[str, RawRecCampsite] = {}
+    consumed: list[int] = []
     for row in rows:
         latest[row.facility_id] = row
+        found = cg_by_fid.get(row.facility_id)
+        if (found is None and region is None) or (found is not None and (not region or found[1] == region)):
+            consumed.append(row.id)
 
     touched: set[int] = set()
     for facility_id, row in latest.items():
@@ -373,6 +391,7 @@ def transform_campsites(db: Session, region: str | None = None, since: datetime 
         )
     db.commit()
     log.info("Campsites table: %d rows", db.query(Campsite).count())
+    _delete_raw(db, RawRecCampsite, consumed)
 
 
 # ---------------------------------------------------------------------------
@@ -488,6 +507,7 @@ def transform_availability(
         )
     db.commit()
     log.info("Availability snapshots: %d upserted", upserted)
+    _delete_raw(db, RawRecAvailability, raw_ids)
 
 
 # ---------------------------------------------------------------------------
@@ -501,6 +521,7 @@ def transform_alerts(db: Session, region: str | None = None, since: datetime | N
     if not raw_rows:
         return
     inserted = 0
+    removed = 0
 
     nps_ids_by_park: dict[str, list[str]] = {}
     for nps_id, payload in db.query(RawNpsCampground.nps_id, RawNpsCampground.payload).all():
@@ -511,7 +532,25 @@ def transform_alerts(db: Session, region: str | None = None, since: datetime | N
         .filter(Campground.nps_id.isnot(None)).all()
     }
 
+    # The newest payload per park is the park's current alert list.
+    latest_by_park: dict[str, RawNpsAlerts] = {}
     for raw in raw_rows:
+        latest_by_park[raw.park_code] = raw
+
+    for raw in latest_by_park.values():
+        # Alerts NPS no longer returns for this park are dropped from the served table.
+        current_ids = {a["id"] for a in raw.payload if a.get("id")}
+        park_cg_ids = {
+            cg_by_nps[n][0]
+            for n in nps_ids_by_park.get(raw.park_code, [])
+            if n in cg_by_nps and (not region or cg_by_nps[n][1] == region)
+        }
+        if park_cg_ids:
+            removed += db.query(CampgroundAlert).filter(
+                CampgroundAlert.campground_id.in_(park_cg_ids),
+                CampgroundAlert.nps_alert_id.notin_(current_ids),
+            ).delete(synchronize_session=False)
+
         for alert in raw.payload:
             for nps_id in nps_ids_by_park.get(alert.get("parkCode", ""), []):
                 found = cg_by_nps.get(nps_id)
@@ -547,7 +586,8 @@ def transform_alerts(db: Session, region: str | None = None, since: datetime | N
                 inserted += 1
 
     db.commit()
-    log.info("Campground alerts: %d inserted", inserted)
+    log.info("Campground alerts: %d upserted, %d no longer current removed", inserted, removed)
+    _delete_raw(db, RawNpsAlerts, [r.id for r in raw_rows])
 
 
 # ---------------------------------------------------------------------------
@@ -615,6 +655,7 @@ def transform_weather(db: Session, region: str | None = None, since: datetime | 
         )
     db.commit()
     log.info("Weather forecasts: %d upserted", len(values))
+    _delete_raw(db, RawNoaaForecast, [r.id for r in raw_rows])
 
 
 # ---------------------------------------------------------------------------
@@ -671,8 +712,10 @@ def transform_tags(db: Session, region: str | None = None, since: datetime | Non
 
 def prune_stale_data(db: Session, region: str | None = None, since: datetime | None = None) -> None:
     """
-    Delete past-date availability and weather rows.
-    Keeps the rolling 90-day window clean — no unbounded growth.
+    Delete past-date availability and weather rows, the only served tables keyed by
+    date. Always global (past dates are never wanted, whatever the region), and run
+    on every daily sync. Alerts NPS stopped returning are removed in transform_alerts;
+    raw rows are deleted by the step that transforms them.
     """
     avail_deleted = db.execute(
         text("DELETE FROM availability_snapshots WHERE date < CURRENT_DATE")

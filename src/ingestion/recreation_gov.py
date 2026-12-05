@@ -96,6 +96,11 @@ def ingest_facilities(client: httpx.Client, db, states: list[str], limit: int | 
             if not records:
                 break
 
+            # One raw row per facility: drop the old rows for this page in the same transaction.
+            db.query(RawRecFacility).filter(
+                RawRecFacility.facility_id.in_([r["FacilityID"] for r in records])
+            ).delete(synchronize_session=False)
+
             for rec in records:
                 db.add(RawRecFacility(facility_id=rec["FacilityID"], payload=rec))
                 facility_ids.append(rec["FacilityID"])
@@ -143,6 +148,8 @@ def ingest_campsites(client: httpx.Client, db, facility_id: str) -> None:
         time.sleep(0.3)
 
     if all_sites:
+        # One raw row per facility: replace the old one in the same transaction.
+        db.query(RawRecCampsite).filter_by(facility_id=facility_id).delete(synchronize_session=False)
         db.add(RawRecCampsite(facility_id=facility_id, payload=all_sites))
         db.commit()
         log.info("Stored %d campsites facility=%s", len(all_sites), facility_id)

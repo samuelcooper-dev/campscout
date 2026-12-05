@@ -23,6 +23,7 @@ Run standalone:
 import argparse
 import logging
 import sys
+from datetime import datetime, timedelta, timezone
 
 from dotenv import load_dotenv
 from prefect import flow, get_run_logger
@@ -55,6 +56,15 @@ def _ingest_status(results: list[tuple[str, object]], logger) -> tuple[str, dict
             logger.info("Ingest flow '%s' completed successfully", name)
     status = "partial" if any(v == "failed" for v in per_source.values()) else "success"
     return status, per_source
+
+
+def _since(kind: str, region: str | None, fallback_days: int) -> datetime:
+    """
+    Raw rows older than this are not read by the transform: the last successful run's
+    start, or `fallback_days` ago when there is none. The fallback keeps a first run
+    from loading every old raw row (run scripts/cleanup_stale_data.py to remove them).
+    """
+    return last_successful_start(kind, region) or datetime.now(timezone.utc) - timedelta(days=fallback_days)
 
 
 def _refresh_materialized_view(logger) -> bool:
@@ -91,7 +101,7 @@ def pipeline(
     logger = get_run_logger()
     region = regions[0] if len(regions) == 1 else None
     run_id = start_run("daily", region)
-    since = last_successful_start("daily", region)
+    since = _since("daily", region, fallback_days=2)
     logger.info("Daily run region=%s since=%s", region, since)
 
     try:
@@ -127,7 +137,7 @@ def national_metadata_pipeline() -> str:
     """
     logger = get_run_logger()
     run_id = start_run("weekly", None)
-    since = last_successful_start("weekly", None)
+    since = _since("weekly", None, fallback_days=8)
 
     try:
         rec_state = rec_gov_flow(regions=ALL_REGIONS, campsites_only=True, return_state=True)

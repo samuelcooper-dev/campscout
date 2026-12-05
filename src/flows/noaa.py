@@ -72,7 +72,11 @@ def select_stale_grids(
 def load_last_fetched() -> dict[str, datetime]:
     with SessionLocal() as db:
         rows = db.execute(
-            text("SELECT grid_id, MAX(fetched_at) FROM raw_noaa_forecasts GROUP BY grid_id")
+            # Raw rows are deleted once transformed, so read the campground timestamp instead.
+            text(
+                "SELECT noaa_grid_id, MAX(weather_fetched_at) FROM campgrounds "
+                "WHERE noaa_grid_id IS NOT NULL GROUP BY noaa_grid_id"
+            )
         ).fetchall()
     return {row[0]: row[1] for row in rows}
 
