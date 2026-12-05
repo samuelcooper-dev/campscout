@@ -182,6 +182,10 @@ def ingest_availability(client: httpx.Client, db, facility_id: str, months_ahead
                 f"{AVAIL_URL}/{facility_id}/month",
                 params={"start_date": start_str},
             )
+            # One raw row per (facility, month): replace the old one in the same transaction.
+            db.query(RawRecAvailability).filter_by(
+                facility_id=facility_id, month=month
+            ).delete(synchronize_session=False)
             db.add(RawRecAvailability(
                 facility_id=facility_id,
                 month=month,
@@ -192,6 +196,11 @@ def ingest_availability(client: httpx.Client, db, facility_id: str, months_ahead
             # 404 = facility has no availability (day-use only, etc.) — skip quietly
             if exc.response.status_code == 404:
                 log.info("No availability for facility=%s (404)", facility_id)
+                # Mark it as checked so day-use-only facilities do not stay at the
+                # front of the stalest-first queue forever.
+                if cg is not None:
+                    cg.availability_fetched_at = datetime.now(timezone.utc)
+                    db.commit()
                 return
             log.warning("Availability fetch failed facility=%s month=%s: %s", facility_id, month, exc)
 

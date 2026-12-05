@@ -9,11 +9,11 @@ Run standalone:
     python -m src.flows.rec_gov
 """
 import logging
-import os
 
 import httpx
 from dotenv import load_dotenv
-from prefect import flow, task, unmapped
+from prefect import flow, task
+from sqlalchemy import text
 
 from ..ingestion.recreation_gov import (
     DEFAULT_REGIONS,
@@ -22,8 +22,9 @@ from ..ingestion.recreation_gov import (
     ingest_campsites,
     ingest_facilities,
 )
-from ..ingestion.env import get_env
+from ..ingestion.env import get_env, get_int_env
 from ..storage.database import SessionLocal
+from .pool import run_bounded
 
 load_dotenv()
 
@@ -63,9 +64,10 @@ def fetch_availability(facility_id: str) -> None:
         ingest_availability(client, db, facility_id)
 
 
-@task(name="rec-gov-process-facility", retries=2, retry_delay_seconds=30)
-def process_facility(facility_id: str, availability_only: bool = False) -> None:
-    """Process a single facility: fetch campsites (optional) and availability."""
+def process_one_facility(
+    facility_id: str, availability_only: bool = False, campsites_only: bool = False
+) -> None:
+    """Process a single facility: fetch campsites (optional) and availability (optional)."""
     api_key = get_env("RECREATION_GOV_API_KEY")
     with (
         httpx.Client(headers={"apikey": api_key}, timeout=30) as client,
@@ -77,10 +79,59 @@ def process_facility(facility_id: str, availability_only: bool = False) -> None:
             except Exception as exc:
                 log.error("Campsite ingest failed facility=%s: %s", facility_id, exc)
 
+        if campsites_only:
+            return
         try:
             ingest_availability(client, db, facility_id)
         except Exception as exc:
             log.error("Availability ingest failed facility=%s: %s", facility_id, exc)
+
+
+AVAILABILITY_MIN_AGE_HOURS = 12
+DEFAULT_WORKERS = 6
+DEFAULT_TIME_BUDGET_MIN = 30
+
+
+@task(name="rec-gov-load-stale-facilities", retries=2, retry_delay_seconds=30)
+def load_stale_facility_ids(region: str, min_age_hours: float = AVAILABILITY_MIN_AGE_HOURS) -> list[str]:
+    """
+    Facility IDs for `region` taken from the campgrounds table (no RIDB paging),
+    stalest first: never-fetched campgrounds, then oldest availability_fetched_at.
+    Campgrounds fetched within `min_age_hours` are left out.
+    """
+    with SessionLocal() as db:
+        rows = db.execute(
+            text(
+                "SELECT rec_facility_id FROM campgrounds "
+                "WHERE region_id = :region AND rec_facility_id IS NOT NULL "
+                "AND (availability_fetched_at IS NULL "
+                "     OR availability_fetched_at < now() - make_interval(hours => :h)) "
+                "ORDER BY availability_fetched_at ASC NULLS FIRST, id"
+            ),
+            {"region": region, "h": min_age_hours},
+        ).fetchall()
+    return [row[0] for row in rows]
+
+
+def run_availability(
+    facility_ids: list[str],
+    workers: int,
+    budget_seconds: float,
+    process=process_one_facility,
+):
+    """Fetch availability for `facility_ids` in order, stopping cleanly at the time budget."""
+    result = run_bounded(
+        facility_ids,
+        lambda fid: process(fid, True),
+        workers=workers,
+        budget_seconds=budget_seconds,
+    )
+    log.info(
+        "Availability: %d done, %d failed, %d left for the next run%s",
+        len(result.succeeded), len(result.failed), len(result.not_started),
+        " (time budget reached)" if result.budget_exhausted else "",
+    )
+    return result
 
 
 @flow(name="rec-gov-ingest")
@@ -89,16 +140,33 @@ def rec_gov_flow(
     states: list[str] | None = None,
     limit: int | None = None,
     availability_only: bool = False,
+    from_db_region: str | None = None,
+    campsites_only: bool = False,
 ) -> None:
     """
     Ingest Recreation.gov facilities, campsites, and availability.
+
+    With `from_db_region` (the daily path) facility IDs come from the campgrounds
+    table, stalest first, and the run stops cleanly at the time budget
+    (AVAILABILITY_TIME_BUDGET_MIN, default 30) so the next run continues.
 
     Args:
         regions: region slugs to ingest (resolved to state lists)
         states: explicit state override (takes precedence over regions)
         limit: max facilities — useful for testing
         availability_only: if True, skip campsite metadata fetch (daily sync mode)
+        campsites_only: if True, skip availability (weekly metadata sync)
     """
+    if from_db_region:
+        facility_ids = load_stale_facility_ids(from_db_region)
+        log.info("Availability queue: %d facilities (region=%s)", len(facility_ids), from_db_region)
+        run_availability(
+            facility_ids,
+            workers=get_int_env("AVAILABILITY_WORKERS", DEFAULT_WORKERS),
+            budget_seconds=get_int_env("AVAILABILITY_TIME_BUDGET_MIN", DEFAULT_TIME_BUDGET_MIN) * 60,
+        )
+        return
+
     if states is None:
         states = []
         for region in regions:
@@ -107,8 +175,12 @@ def rec_gov_flow(
     facility_ids = fetch_facilities(states, limit)
     log.info("Processing %d facilities (availability_only=%s)", len(facility_ids), availability_only)
 
-    # Parallel processing with concurrency limit via tags
-    process_facility.map(facility_ids, availability_only=unmapped(availability_only))
+    result = run_bounded(
+        facility_ids,
+        lambda fid: process_one_facility(fid, availability_only, campsites_only),
+        workers=get_int_env("RECGOV_WORKERS", DEFAULT_WORKERS),
+    )
+    log.info("Facilities processed: %d ok, %d failed", len(result.succeeded), len(result.failed))
 
 
 if __name__ == "__main__":
