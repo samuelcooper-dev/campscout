@@ -67,6 +67,11 @@ export function AppProvider({ children }) {
     })
   }
 
+  // Replace the amenity and tag filters in one step. Dates are left alone.
+  function applyFilters(next) {
+    setFilters((prev) => ({ ...defaultFilters, availStart: prev.availStart, availEnd: prev.availEnd, ...next }))
+  }
+
   function clearFilters() {
     setFilters(defaultFilters)
   }
@@ -74,7 +79,7 @@ export function AppProvider({ children }) {
   return (
     <AppContext.Provider value={{
       selectedId, setSelectedId,
-      filters, setFilter, toggleTag, clearFilters,
+      filters, setFilter, toggleTag, applyFilters, clearFilters,
       searchCenter, setSearchCenter,
       selectedRegion, setSelectedRegion,
       mapRef,

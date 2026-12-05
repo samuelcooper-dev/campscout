@@ -258,7 +258,7 @@ for (const viewport of VIEWPORTS) {
       await openSoutheast(page)
       const before = await readMap(page)
 
-      const input = page.getByPlaceholder('Search by city, state, or ZIP...')
+      const input = page.getByPlaceholder('Search a place, or describe what you want')
       await input.fill('Denver')
       await page.getByText('Denver, Colorado, United States').click()
 

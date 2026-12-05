@@ -82,3 +82,32 @@ export async function geocodeLocation(query) {
   if (!res.ok) throw new Error(`Nominatim ${res.status}`)
   return res.json() // [{ lat, lon, display_name }]
 }
+
+// Natural-language search. The server turns a plain-English request into the
+// filters above. Errors carry a short message that is safe to show as-is.
+export async function interpretSearch(query, signal) {
+  let res
+  try {
+    res = await fetch(`${BASE}/api/search/interpret`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query }),
+      signal,
+    })
+  } catch (err) {
+    if (err.name === 'AbortError') throw err
+    throw new Error('Smart search could not be reached. The filters and place search still work.')
+  }
+  if (!res.ok) {
+    let detail = null
+    try {
+      const body = await res.json()
+      if (typeof body.detail === 'string') detail = body.detail
+    } catch {
+      // not JSON
+    }
+    if (res.status === 422) detail = 'Keep the request under 300 characters.'
+    throw new Error(detail ?? 'Smart search is unavailable right now. Use the filters instead.')
+  }
+  return res.json()
+}
