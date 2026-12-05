@@ -14,7 +14,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from .routes import alerts, availability, campgrounds, campsites, regions, search, weather
+from .routes import alerts, availability, campgrounds, campsites, regions, search, status, weather
 
 load_dotenv()
 
@@ -71,6 +71,7 @@ def health():
 
 
 app.include_router(regions.router, prefix="/api", tags=["regions"])
+app.include_router(status.router, prefix="/api", tags=["status"])
 
 # All campground-scoped routes share the /api/campgrounds prefix.
 app.include_router(campgrounds.router, prefix="/api/campgrounds", tags=["campgrounds"])

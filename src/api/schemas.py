@@ -129,7 +129,14 @@ class CampgroundList(BaseModel):
     total: int
     limit: int
     offset: int
-    data_as_of: datetime | None = None
+
+
+class SyncStatus(BaseModel):
+    """When the daily sync last finished successfully (null if it never has)."""
+    last_sync_at: datetime | None = None
+    age_hours: float | None = None
+    stale: bool
+    stale_after_hours: int
 
 
 class AvailabilityRow(BaseModel):

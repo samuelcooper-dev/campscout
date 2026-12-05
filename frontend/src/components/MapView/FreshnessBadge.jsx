@@ -10,20 +10,33 @@ function timeAgo(isoString) {
   return `${days}d ago`
 }
 
-function freshnessLevel(isoString) {
-  const hours = (Date.now() - new Date(isoString).getTime()) / (1000 * 60 * 60)
-  if (hours < 12) return 'fresh'
-  if (hours < 48) return 'aging'
-  return 'stale'
-}
+// `status` is the GET /api/status response. The state is always spelled out in
+// text; the dot colour is only a hint.
+export function FreshnessBadge({ status }) {
+  if (!status) return null
 
-export function FreshnessBadge({ dataAsOf }) {
-  if (!dataAsOf) return null
-  const level = freshnessLevel(dataAsOf)
+  if (!status.last_sync_at) {
+    return (
+      <div className={`${styles.badge} ${styles.stale}`} role="status">
+        <span className={styles.dot} aria-hidden="true" />
+        <span>Data may be out of date</span>
+      </div>
+    )
+  }
+
+  const level = status.stale ? 'stale' : status.age_hours >= 12 ? 'aging' : 'fresh'
   return (
-    <div className={`${styles.badge} ${styles[level]}`} title={`Data updated: ${new Date(dataAsOf).toLocaleString()}`}>
+    <div
+      className={`${styles.badge} ${styles[level]}`}
+      role="status"
+      title={`Last sync: ${new Date(status.last_sync_at).toLocaleString()}`}
+    >
       <span className={styles.dot} aria-hidden="true" />
-      <span>Data as of {timeAgo(dataAsOf)}</span>
+      <span>
+        {status.stale
+          ? `Data may be out of date (last updated ${timeAgo(status.last_sync_at)})`
+          : `Data as of ${timeAgo(status.last_sync_at)}`}
+      </span>
     </div>
   )
 }

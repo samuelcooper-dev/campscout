@@ -48,7 +48,7 @@ test('loads every page of campgrounds, not just the first 200', async ({ page })
     return route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify({ items, total: TOTAL, limit, offset, data_as_of: '2026-12-01T06:00:00Z' }),
+      body: JSON.stringify({ items, total: TOTAL, limit, offset }),
     })
   })
 

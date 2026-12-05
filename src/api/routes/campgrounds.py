@@ -128,18 +128,11 @@ def list_campgrounds(
     total = query.count()
     items = query.offset(offset).limit(limit).all()
 
-    # data_as_of: max updated_at in result set, falls back to now if no rows
-    data_as_of: datetime | None = None
-    if items:
-        max_updated = max((cg.updated_at for cg in items if cg.updated_at), default=None)
-        data_as_of = max_updated
-
     result = CampgroundList(
         items=[CampgroundSummary.model_validate(cg) for cg in items],
         total=total,
         limit=limit,
         offset=offset,
-        data_as_of=data_as_of,
     )
 
     _list_cache[cache_key] = result

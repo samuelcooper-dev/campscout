@@ -94,7 +94,7 @@ test('markup in a campground name, description or tags is shown as text, never p
       contentType: 'application/json',
       body: JSON.stringify({
         items: [{ ...CAMPGROUNDS[0], name: evil, wildlife_tags: [EVIL_SVG], terrain_tags: ['<b>x</b>'] }],
-        total: 1, limit: 200, offset: 0, data_as_of: '2026-12-01T06:00:00Z',
+        total: 1, limit: 200, offset: 0,
       }),
     })
   )
