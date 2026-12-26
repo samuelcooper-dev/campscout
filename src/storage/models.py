@@ -139,7 +139,6 @@ class AvailabilitySnapshot(Base):
     __table_args__ = (
         UniqueConstraint("campsite_id", "date",
                          name="availability_snapshots_campsite_id_date_key"),
-        Index("ix_availability_campsite_date", "campsite_id", "date"),
         Index("ix_availability_date_status", "date", "status"),
     )
 
@@ -192,7 +191,7 @@ class PipelineRun(Base):
     __tablename__ = "pipeline_runs"
 
     id = Column(Integer, primary_key=True)
-    kind = Column(String, nullable=False)    # "daily" or "weekly"
+    kind = Column(String, nullable=False)    # "availability", "conditions" or "metadata"
     region = Column(String)                  # null for the national run
     status = Column(String, nullable=False)  # running | success | partial | failed
     started_at = Column(DateTime(timezone=True), nullable=False, default=_now)
