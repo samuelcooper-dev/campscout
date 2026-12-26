@@ -332,3 +332,9 @@
   text-align: center;
   line-height: var(--leading-tight);
 }
+
+.dateHint {
+  margin: var(--space-xs) 0 0;
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}

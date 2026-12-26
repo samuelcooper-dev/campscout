@@ -7,6 +7,8 @@ import { WILDLIFE_LEGEND, primaryWildlifeGroup } from '../../emblems/wildlifeEmb
 import { TERRAIN_LEGEND } from '../../emblems/terrainColors.js'
 import { ACTIVITY_LEGEND } from '../../emblems/activityEmblems.js'
 import { ChevronIcon } from '../shared/Icons.jsx'
+import { useSyncedThrough } from '../../hooks/useAvailability.js'
+import { addDays, formatDay, parseDay, toDay } from '../DetailPanel/dates.js'
 import styles from './FilterPanelNew.module.css'
 
 const QUICK_AMENITIES = [
@@ -27,6 +29,18 @@ const ALL_AMENITIES = [
 export function FilterPanelNew({ open = true }) {
   const { filters, setFilter, toggleTag, clearFilters } = useApp()
   const [advancedOpen, setAdvancedOpen] = useState(false)
+
+  // Nights can only be picked where there is data. The departure day is not a
+  // night, so it may be one day later.
+  const syncedThrough = useSyncedThrough()
+  const lastNight = syncedThrough ? parseDay(syncedThrough) : undefined
+
+  function setArrival(date) {
+    setFilter('availStart', date)
+    if (date && filters.availEnd && toDay(filters.availEnd) <= toDay(date)) {
+      setFilter('availEnd', null)
+    }
+  }
 
   const panelClass = [styles.panel, open ? styles.open : ''].filter(Boolean).join(' ')
 
@@ -64,31 +78,39 @@ export function FilterPanelNew({ open = true }) {
 
         {/* Dates */}
         <div className={styles.dateSection}>
-          <label className={styles.dateLabel}>Arrival date</label>
+          <label className={styles.dateLabel} htmlFor="arrival-date">Arrival date</label>
           <DatePicker
+            id="arrival-date"
             selected={filters.availStart}
-            onChange={(d) => setFilter('availStart', d)}
+            onChange={setArrival}
             selectsStart
             startDate={filters.availStart}
             endDate={filters.availEnd}
             minDate={new Date()}
+            maxDate={lastNight}
             placeholderText="Select date"
             className={styles.dateInput}
             popperPlacement="bottom-start"
           />
 
-          <label className={styles.dateLabel}>Departure date</label>
+          <label className={styles.dateLabel} htmlFor="departure-date">Departure date</label>
           <DatePicker
+            id="departure-date"
             selected={filters.availEnd}
             onChange={(d) => setFilter('availEnd', d)}
             selectsEnd
             startDate={filters.availStart}
             endDate={filters.availEnd}
-            minDate={filters.availStart || new Date()}
+            minDate={addDays(filters.availStart || new Date(), 1)}
+            maxDate={lastNight && addDays(lastNight, 1)}
             placeholderText="Select date"
             className={styles.dateInput}
             popperPlacement="bottom-start"
           />
+
+          {syncedThrough && (
+            <p className={styles.dateHint}>Availability data runs through {formatDay(syncedThrough)}</p>
+          )}
         </div>
       </div>
 
