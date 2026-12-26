@@ -59,25 +59,16 @@ The filter panel narrows by amenities (electricity, showers, drinking water, pet
 
 ### 4. Search in Plain Language
 
-The search bar does two jobs. A place name (two words or fewer) moves the map there. A longer description, such as "dog friendly with showers near a lake close to Asheville", is sent to `POST /api/search/interpret`, which asks Claude to map it onto the filters the app already has.
+Type a request such as "pet friendly near the Blue Ridge Parkway" and press **Enter** or **Search**. The request goes to `POST /api/search/interpret`, which asks Claude to turn it into filters and a place. The app shows what it understood, and nothing changes until you choose **Yes, show results** (or **No, I'll retype**).
 
-The result appears as chips under the search bar. Nothing is applied until you press **Apply**, and you can remove any chip first. Anything the app has no filter for, such as price, is listed under "Not applied" instead of being guessed. A request that is not about camping gets a short explanation and no Apply button. If the service is down or rate limited, the bar shows the server's message and place search keeps working.
+- **Places:** states, cities, national forests, national parks, the Blue Ridge Parkway and named lakes or rivers. Forests and parks are matched against their real outlines. The default distance is 25 miles.
+- **Features:** "near a lake" or "in the mountains" uses the landscape tags, not a place lookup.
+- **Combined with your filters:** the amenity filters and arrival and departure dates you have selected still apply.
+- **Results:** a list and the map. If nothing matches, the app says which condition to drop.
 
-[![Smart search chips](docs/screenshots/nl-search.png)](https://campscout-delta.vercel.app)
+Search covers the Southeast only. A place outside it is refused rather than ignored.
 
-The model can only return amenities and tag names that exist in `src/transform/keywords.json`; anything else is dropped on the server. Method, eval results and known failures are in [docs/NL_SEARCH.md](docs/NL_SEARCH.md).
-
-### 5. View Campground Details
-
-Clicking a marker opens the detail panel with Overview, Weather and Availability tabs. Overview has the photo gallery, activities, landscape, wildlife emblems, amenity chips, NPS alerts and the description. Weather shows the 7-day forecast. First-come-first-serve campgrounds show a walk-in badge instead of a date picker — no misleading "no availability" messaging for sites that don't use the reservation system.
-
-[![Detail panel with photos and tags](docs/screenshots/detail-panel.png)](https://campscout-delta.vercel.app)
-
-### 6. Check Availability
-
-Set arrival and departure dates in the filter panel. Campgrounds with no open sites for those dates drop off the map. In the detail panel, the Availability tab shows how many sites are open and a per-site breakdown with every available date in the window.
-
-[![Availability tab](docs/screenshots/availability.png)](https://campscout-delta.vercel.app)
+Forest and park outlines are loaded once with `python scripts/load_places.py`.
 
 ---
 
@@ -91,7 +82,7 @@ Set arrival and departure dates in the filter panel. Campgrounds with no open si
 | Frontend | React + react-leaflet | Map-first dashboard; OSM tiles avoid any Mapbox billing dependency |
 | Scheduling | GitHub Actions | 2,000 free minutes/month — Southeast availability, weather and alerts jobs, weekly metadata job for all regions |
 | Tag extraction | Rule-based regex/keyword | Deterministic, no LLM API dependency in a scheduled batch pipeline |
-| Search interpretation | Anthropic API (Claude Haiku) | One call per search request, only for descriptions of three words or more; not part of the pipeline |
+| Search interpretation | Anthropic API (Claude Haiku) | One call per submitted search; not part of the pipeline |
 | Deployment | Render (API) + Vercel (frontend) | Both free tiers, auto-deploy on push |
 
 ---

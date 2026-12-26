@@ -6,6 +6,7 @@ import { FilterPanelNew as FilterPanel } from './components/FilterPanel/FilterPa
 import { DetailPanelNew as DetailPanel } from './components/DetailPanel/DetailPanelNew.jsx'
 import { HomePageNew as HomePage } from './components/HomePage/HomePageNew.jsx'
 import { ErrorBoundary } from './components/shared/ErrorBoundary.jsx'
+import { SearchResults } from './components/SearchResults/SearchResults.jsx'
 import { useCampgrounds } from './hooks/useCampgrounds.js'
 import { useSyncStatus } from './hooks/useSyncStatus.js'
 import { ChevronIcon, FilterIcon } from './components/shared/Icons.jsx'
@@ -86,7 +87,7 @@ function Dashboard({ regionData, allRegions }) {
   const [bbox, setBbox] = useState(null)
   const [filterOpen, setFilterOpen] = useState(false)
   const { filters, selectedRegion, setSelectedRegion, selectedId } = useApp()
-  const { campgrounds, loading } = useCampgrounds(bbox, filters, selectedRegion)
+  const { campgrounds, loading, loadedFor, failed } = useCampgrounds(bbox, filters, selectedRegion)
   const syncStatus = useSyncStatus()
 
   // Close filter sheet when a campground is selected on mobile
@@ -112,12 +113,14 @@ function Dashboard({ regionData, allRegions }) {
         <ErrorBoundary fallbackMessage="Unable to load filters. Please refresh the page.">
           <FilterPanel open={filterOpen} />
         </ErrorBoundary>
+        <SearchResults campgrounds={campgrounds} loadedFor={loadedFor} failed={failed} region={selectedRegion} />
         <ErrorBoundary fallbackMessage="Unable to load map. Please check your connection and refresh.">
           <MapView
             campgrounds={campgrounds}
             syncStatus={syncStatus}
             onBboxChange={setBbox}
             regionData={regionData}
+            fitTo={filters.search && loadedFor === filters ? loadedFor : null}
           />
         </ErrorBoundary>
         <ErrorBoundary fallbackMessage="Unable to load campground details.">

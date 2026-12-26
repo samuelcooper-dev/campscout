@@ -69,6 +69,12 @@ The same 20 cases were used to tune the prompt, so the numbers above are optimis
 - It does not test place names that match several locations, or misspellings.
 - The eval ran from one machine against one model.
 
+## Places (added 2026-12-26)
+
+The model also returns `place_type` and `distance_miles`. `src/api/places.py` resolves the name: states filter on `state_code`, forests and parks use outlines in the `places` table, and anything else is looked up with Nominatim and must be in the Southeast. Generic features ("a lake") are tags, not places.
+
+Eval rerun after the prompt and schema change: 20 of 20 full match, 0 errors, about 2,557 tokens in and 354 out per query. The eval does not score `place_type` or `distance_miles`.
+
 ## When a person should double-check
 
 - Place names that match several places (Springfield, Columbia, Paris). The app geocodes `location_text` and uses the first result. Check the map moved where you meant.

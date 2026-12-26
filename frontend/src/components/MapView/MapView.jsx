@@ -267,8 +267,24 @@ function SearchCenterWatcher({ regionData, shape, onOutside }) {
   return null
 }
 
+// Show every search result once they arrive.
+function ResultsFitter({ fitTo, campgrounds }) {
+  const map = useMap()
+  const fittedRef = useRef(null)
+
+  useEffect(() => {
+    if (!fitTo || fittedRef.current === fitTo) return
+    fittedRef.current = fitTo
+    const points = campgrounds
+      .filter((cg) => cg.location?.lat != null && cg.location?.lon != null)
+      .map((cg) => [cg.location.lat, cg.location.lon])
+    if (points.length) map.flyToBounds(points, { padding: [40, 40], maxZoom: 11 })
+  }, [fitTo, campgrounds, map])
+  return null
+}
+
 // Main component
-export function MapView({ campgrounds, syncStatus, onBboxChange, regionData }) {
+export function MapView({ campgrounds, syncStatus, onBboxChange, regionData, fitTo }) {
   const { selectedId, setSelectedId } = useApp()
   const { shape, ready, failed } = useRegionShape(regionData)
   const [notice, setNotice] = useState('')
@@ -328,6 +344,7 @@ export function MapView({ campgrounds, syncStatus, onBboxChange, regionData }) {
 
         <BboxTracker onBboxChange={onBboxChange} />
         <MapRefSetter />
+        <ResultsFitter fitTo={fitTo} campgrounds={campgrounds} />
         <RegionLock bounds={lockBounds} onFitLevel={setFitLevel} />
         <SearchCenterWatcher
           regionData={regionData}

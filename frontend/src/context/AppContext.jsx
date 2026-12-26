@@ -13,6 +13,17 @@ const defaultFilters = {
   activity_tags: [],
   availStart: null,
   availEnd: null,
+  // Set while a confirmed search is showing: { place, added }
+  search: null,
+}
+
+function withoutSearch(filters) {
+  if (!filters.search) return filters
+  const next = { ...filters, search: null }
+  for (const [key, value] of Object.entries(filters.search.added)) {
+    next[key] = Array.isArray(value) ? next[key].filter((tag) => !value.includes(tag)) : false
+  }
+  return next
 }
 
 function getRegionFromUrl() {
@@ -67,9 +78,28 @@ export function AppProvider({ children }) {
     })
   }
 
-  // Replace the amenity and tag filters in one step. Dates are left alone.
-  function applyFilters(next) {
-    setFilters((prev) => ({ ...defaultFilters, availStart: prev.availStart, availEnd: prev.availEnd, ...next }))
+  // Add a confirmed search on top of the current filters and dates. What it
+  // added is remembered so that clearing the search removes only that.
+  function applySearch(next, place) {
+    setFilters((prev) => {
+      const base = withoutSearch(prev)
+      const merged = { ...base }
+      const added = {}
+      for (const [key, value] of Object.entries(next)) {
+        if (Array.isArray(value)) {
+          added[key] = value.filter((tag) => !base[key].includes(tag))
+          merged[key] = [...base[key], ...added[key]]
+        } else if (!base[key]) {
+          added[key] = value
+          merged[key] = value
+        }
+      }
+      return { ...merged, search: { place, added } }
+    })
+  }
+
+  function clearSearch() {
+    setFilters(withoutSearch)
   }
 
   function clearFilters() {
@@ -79,7 +109,7 @@ export function AppProvider({ children }) {
   return (
     <AppContext.Provider value={{
       selectedId, setSelectedId,
-      filters, setFilter, toggleTag, applyFilters, clearFilters,
+      filters, setFilter, toggleTag, applySearch, clearSearch, clearFilters,
       searchCenter, setSearchCenter,
       selectedRegion, setSelectedRegion,
       mapRef,

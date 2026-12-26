@@ -15,6 +15,8 @@ const INTERPRETED = {
     activity_tags: [],
   },
   location_text: 'Asheville',
+  place: { label: 'Asheville', state: null, near_place_ids: [], near_kind: null, lat: 35.5951, lon: -82.5515, radius_miles: 25 },
+  place_error: null,
   unsupported: ['under $20 a night'],
   clarification: null,
 }
@@ -49,7 +51,7 @@ test('shows chips, lets you remove one, and applies the rest', async ({ page }) 
 
   const panel = page.getByRole('region', { name: 'Smart search' })
   await expect(panel.getByText('Interpreted as')).toBeVisible()
-  for (const name of ['Showers', 'Pets allowed', 'Lake', 'Near Asheville']) {
+  for (const name of ['Showers', 'Pets allowed', 'Lake', 'Within 25 miles of Asheville']) {
     await expect(panel.getByRole('button', { name: `Remove ${name}` })).toBeVisible()
   }
   await expect(panel.getByText('Not applied')).toBeVisible()
@@ -63,43 +65,65 @@ test('shows chips, lets you remove one, and applies the rest', async ({ page }) 
   await expect(panel.getByRole('button', { name: 'Remove Pets allowed' })).toHaveCount(0)
 
   campgroundQueries.length = 0
-  await panel.getByRole('button', { name: 'Apply' }).click()
+  await panel.getByRole('button', { name: 'Yes, show results' }).click()
 
   await expect(panel).toHaveCount(0)
   await expect.poll(() => campgroundQueries.some((q) => q.get('has_showers') === 'true' && q.get('terrain_tags') === 'lake')).toBe(true)
   // The removed chip was not applied.
   expect(campgroundQueries.some((q) => q.get('pets_allowed'))).toBe(false)
 
-  // The location chip moved the map to Asheville (inside the Southeast).
+  // The place is sent as a distance filter across the whole region.
   await expect
-    .poll(() => page.evaluate(() => {
-      const c = window.__campscoutMap.getCenter()
-      return Math.abs(c.lat - 35.5951) < 0.5 && Math.abs(c.lng + 82.5515) < 0.5
-    }), { timeout: 10_000 })
+    .poll(() => campgroundQueries.some((q) => q.get('near_lat') === '35.5951' && q.get('radius_miles') === '25' && !q.get('bbox')))
+    .toBe(true)
+  await expect(page.getByRole('region', { name: 'Search results' })).toBeVisible()
+})
+
+test('a removed place is not searched, and selected filters are kept', async ({ page }) => {
+  const { campgroundQueries } = await setup(page, ok(INTERPRETED))
+  await page.getByRole('button', { name: 'Electricity' }).click()
+
+  await page.getByPlaceholder(PLACEHOLDER).fill('dog friendly near Asheville')
+  await page.getByRole('button', { name: 'Search', exact: true }).click()
+  const panel = page.getByRole('region', { name: 'Smart search' })
+  await panel.getByRole('button', { name: 'Remove Within 25 miles of Asheville' }).click()
+  campgroundQueries.length = 0
+  await panel.getByRole('button', { name: 'Yes, show results' }).click()
+
+  await expect
+    .poll(() => campgroundQueries.some((q) => q.get('has_electricity') === 'true' && q.get('has_showers') === 'true'))
+    .toBe(true)
+  expect(campgroundQueries.some((q) => q.get('near_lat'))).toBe(false)
+
+  // Clearing the search keeps the filter chosen by hand.
+  campgroundQueries.length = 0
+  await page.getByRole('button', { name: 'Clear search' }).click()
+  await expect
+    .poll(() => campgroundQueries.some((q) => q.get('has_electricity') === 'true' && !q.get('has_showers')))
     .toBe(true)
 })
 
-test('a removed location chip does not move the map', async ({ page }) => {
+test('a search with no matches says so and offers what to drop', async ({ page }) => {
   await setup(page, ok(INTERPRETED))
-  const before = await page.evaluate(() => window.__campscoutMap.getCenter())
-
-  await page.getByPlaceholder(PLACEHOLDER).fill('dog friendly with showers near a lake close to Asheville')
+  await page.route((url) => url.pathname === '/api/campgrounds', (route) => {
+    const q = new URL(route.request().url()).searchParams
+    const total = q.get('terrain_tags') ? 0 : 3
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items: [], total }) })
+  })
+  await page.getByPlaceholder(PLACEHOLDER).fill('near a lake')
   await page.getByPlaceholder(PLACEHOLDER).press('Enter')
-  const panel = page.getByRole('region', { name: 'Smart search' })
-  await panel.getByRole('button', { name: 'Remove Near Asheville' }).click()
-  await panel.getByRole('button', { name: 'Apply' }).click()
-  await expect(panel).toHaveCount(0)
+  await page.getByRole('button', { name: 'Yes, show results' }).click()
 
-  await page.waitForTimeout(2000)
-  const after = await page.evaluate(() => window.__campscoutMap.getCenter())
-  expect(Math.abs(after.lat - before.lat)).toBeLessThan(0.05)
-  expect(Math.abs(after.lng - before.lng)).toBeLessThan(0.05)
+  const results = page.getByRole('region', { name: 'Search results' })
+  await expect(results.getByText('No campgrounds match all of these.')).toBeVisible()
+  await expect(results.getByRole('button', { name: 'Remove Lake (3 found)' })).toBeVisible()
 })
 
 test('a request that maps to nothing shows the clarification and no Apply button', async ({ page }) => {
   await setup(page, ok({
     filters: { ...INTERPRETED.filters, has_showers: false, pets_allowed: false, terrain_tags: [] },
     location_text: null,
+    place: null,
     unsupported: [],
     clarification: 'This is a campground search app. Describe what you want in a campsite.',
   }))
@@ -108,20 +132,29 @@ test('a request that maps to nothing shows the clarification and no Apply button
 
   const panel = page.getByRole('region', { name: 'Smart search' })
   await expect(panel.getByText('This is a campground search app.')).toBeVisible()
-  await expect(panel.getByRole('button', { name: 'Apply' })).toHaveCount(0)
-  await panel.getByRole('button', { name: 'Close' }).click()
+  await expect(panel.getByRole('button', { name: 'Yes, show results' })).toHaveCount(0)
+  await panel.getByRole('button', { name: "No, I'll retype" }).click()
   await expect(panel).toHaveCount(0)
+  await expect(page.getByPlaceholder(PLACEHOLDER)).toBeFocused()
 })
 
-test('two words or fewer keep the place search and never call the interpreter', async ({ page }) => {
-  const { interpretRequests } = await setup(page, ok(INTERPRETED))
-  const input = page.getByPlaceholder(PLACEHOLDER)
-  await input.fill('Asheville')
-  await input.press('Enter')
-  await page.getByText('Asheville, North Carolina, United States').click()
-  await page.waitForTimeout(500)
-  expect(interpretRequests).toEqual([])
-  await expect(page.getByRole('region', { name: 'Smart search' })).toHaveCount(0)
+test('one word can be submitted, and a place outside the Southeast cannot be approved', async ({ page }) => {
+  const error = '"Denver" is outside the Southeast. Search covers the Southeast only.'
+  const { interpretRequests } = await setup(page, ok({ ...INTERPRETED, place: null, place_error: error }))
+  await page.getByPlaceholder(PLACEHOLDER).fill('Denver')
+  await page.getByRole('button', { name: 'Search', exact: true }).click()
+
+  const panel = page.getByRole('region', { name: 'Smart search' })
+  await expect(panel.getByRole('alert')).toHaveText(error)
+  await expect(panel.getByRole('button', { name: 'Yes, show results' })).toHaveCount(0)
+  expect(interpretRequests).toEqual([{ query: 'Denver' }])
+})
+
+test('the Search button stays on screen on a phone', async ({ page }) => {
+  await setup(page, ok(INTERPRETED))
+  await page.setViewportSize({ width: 390, height: 844 })
+  const box = await page.getByRole('button', { name: 'Search', exact: true }).boundingBox()
+  expect(box.x + box.width).toBeLessThanOrEqual(390)
 })
 
 for (const [status, detail] of [

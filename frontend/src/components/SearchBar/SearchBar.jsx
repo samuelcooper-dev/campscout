@@ -2,26 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { geocodeLocation, interpretSearch } from '../../api/client.js'
 import { useApp } from '../../context/AppContext.jsx'
 import { CloseIcon } from '../shared/Icons.jsx'
+import { AMENITY_LABELS, TAG_FIELDS, capitalize, placeLabel } from '../../search/params.js'
 import styles from './SearchBar.module.css'
-
-const AMENITY_LABELS = {
-  has_electricity: 'Electricity',
-  has_showers: 'Showers',
-  has_toilets: 'Toilets',
-  has_drinking_water: 'Drinking water',
-  pets_allowed: 'Pets allowed',
-}
-const TAG_FIELDS = ['wildlife_tags', 'terrain_tags', 'activity_tags']
-const MIN_WORDS_FOR_SMART_SEARCH = 3
-
-function wordCount(text) {
-  const trimmed = text.trim()
-  return trimmed ? trimmed.split(/\s+/).length : 0
-}
-
-function capitalize(text) {
-  return text.charAt(0).toUpperCase() + text.slice(1)
-}
 
 // One chip per filter the server understood, plus one for the place.
 function buildChips(result) {
@@ -34,9 +16,7 @@ function buildChips(result) {
       chips.push({ id: `${field}:${tag}`, field, tag, label: capitalize(tag) })
     }
   }
-  if (result.location_text) {
-    chips.push({ id: 'location', field: 'location', label: `Near ${result.location_text}` })
-  }
+  if (result.place) chips.push({ id: 'location', field: 'location', label: placeLabel(result.place) })
   return chips
 }
 
@@ -56,9 +36,11 @@ export function SearchBar() {
   const [query, setQuery] = useState('')
   const [results, setResults] = useState([])
   const [open, setOpen] = useState(false)
-  // status: idle | loading | ready | error | locating | applied
+  // status: idle | loading | ready | error
   const [smart, setSmart] = useState({ status: 'idle', result: null, chips: [], message: '' })
-  const { setSearchCenter, applyFilters } = useApp()
+  const { setSearchCenter, applySearch, filters } = useApp()
+  const inputRef = useRef(null)
+  const submittedRef = useRef(null)
   const debounceRef = useRef(null)
   const abortRef = useRef(null)
 
@@ -75,6 +57,7 @@ export function SearchBar() {
   function handleChange(e) {
     const val = e.target.value
     setQuery(val)
+    submittedRef.current = null
     clearTimeout(debounceRef.current)
     if (!val.trim()) dismissSmart()
     if (val.trim().length < 2) { setResults([]); setOpen(false); return }
@@ -82,6 +65,7 @@ export function SearchBar() {
     debounceRef.current = setTimeout(async () => {
       try {
         const data = await geocodeLocation(val)
+        if (submittedRef.current === val) return
         setResults(data)
         setOpen(data.length > 0)
       } catch {
@@ -100,13 +84,14 @@ export function SearchBar() {
 
   async function handleSubmit(e) {
     e.preventDefault()
-    if (wordCount(query) < MIN_WORDS_FOR_SMART_SEARCH) return
+    if (!query.trim()) return inputRef.current.focus()
 
     clearTimeout(debounceRef.current)
     setOpen(false)
     setResults([])
     abortRef.current?.abort()
     const controller = new AbortController()
+    submittedRef.current = query
     abortRef.current = controller
 
     setSmart({ status: 'loading', result: null, chips: [], message: '' })
@@ -123,35 +108,40 @@ export function SearchBar() {
     setSmart((prev) => ({ ...prev, chips: prev.chips.filter((c) => c.id !== id) }))
   }
 
-  async function applyInterpretation() {
-    const location = smart.chips.find((c) => c.id === 'location') ? smart.result.location_text : null
-    applyFilters(filtersFromChips(smart.chips))
-    if (!location) { dismissSmart(); return }
-
-    setSmart((prev) => ({ ...prev, status: 'locating' }))
-    try {
-      const places = await geocodeLocation(location)
-      if (places.length === 0) throw new Error('no match')
-      const place = places[0]
-      setSearchCenter({ lat: parseFloat(place.lat), lon: parseFloat(place.lon), label: place.display_name })
-      dismissSmart()
-    } catch {
-      setSmart((prev) => ({
+  function setRadius(value) {
+    setSmart((prev) => {
+      const place = { ...prev.result.place, radius_miles: value }
+      return {
         ...prev,
-        status: 'applied',
-        message: `Filters applied. We could not find "${location}" on the map.`,
-      }))
-    }
+        result: { ...prev.result, place },
+        chips: prev.chips.map((c) => (c.id === 'location' ? { ...c, label: placeLabel(place) } : c)),
+      }
+    })
+  }
+
+  function approve() {
+    const place = smart.chips.some((c) => c.id === 'location') ? smart.result.place : null
+    applySearch(filtersFromChips(smart.chips), place)
+    dismissSmart()
+  }
+
+  function retype() {
+    dismissSmart()
+    inputRef.current.focus()
+    inputRef.current.select()
   }
 
   const { status, result, chips, message } = smart
   const unsupported = result?.unsupported ?? []
-  const canApply = chips.length > 0
+  // A place that could not be used must not silently widen the search.
+  const canApply = chips.length > 0 && !result?.place_error
+  const radius = chips.some((c) => c.id === 'location') ? result.place.radius_miles : null
 
   return (
     <div className={styles.wrapper}>
-      <form role="search" onSubmit={handleSubmit}>
+      <form role="search" className={styles.form} onSubmit={handleSubmit}>
         <input
+          ref={inputRef}
           className={styles.input}
           type="text"
           placeholder="Search a place, or describe what you want"
@@ -163,6 +153,7 @@ export function SearchBar() {
           onBlur={() => setTimeout(() => setOpen(false), 150)}
           onFocus={() => results.length > 0 && setOpen(true)}
         />
+        <button type="submit" className={styles.submit}>Search</button>
       </form>
 
       {open && (
@@ -188,9 +179,9 @@ export function SearchBar() {
             </>
           )}
 
-          {(status === 'ready' || status === 'locating') && (
+          {status === 'ready' && (
             <>
-              {canApply && (
+              {chips.length > 0 && (
                 <>
                   <p className={styles.label}>Interpreted as</p>
                   <ul className={styles.chips}>
@@ -201,7 +192,6 @@ export function SearchBar() {
                           className={styles.chip}
                           aria-label={`Remove ${chip.label}`}
                           onClick={() => removeChip(chip.id)}
-                          disabled={status === 'locating'}
                         >
                           {chip.label}
                           <CloseIcon size={12} />
@@ -211,38 +201,36 @@ export function SearchBar() {
                   </ul>
                 </>
               )}
+              {radius && (
+                <label className={styles.text}>
+                  Distance{' '}
+                  <select className={styles.select} value={radius} onChange={(e) => setRadius(Number(e.target.value))}>
+                    {[...new Set([10, 25, 50, 100, radius])].sort((a, b) => a - b).map((miles) => (
+                      <option key={miles} value={miles}>{miles} miles</option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {result.place_error && <p className={styles.error} role="alert">{result.place_error}</p>}
               {unsupported.length > 0 && (
                 <p className={styles.text}>
                   <span className={styles.label}>Not applied</span> {unsupported.join(', ')}
                 </p>
               )}
               {result.clarification && <p className={styles.text}>{result.clarification}</p>}
-              {!canApply && !result.clarification && (
-                <p className={styles.text}>Nothing to apply. Try naming an amenity, a landscape or a place.</p>
+              {!chips.length && !result.clarification && !result.place_error && (
+                <p className={styles.text}>Nothing to search for. Try naming an amenity, a landscape or a place.</p>
+              )}
+              {canApply && (
+                <p className={styles.text}>
+                  Your selected filters{filters.availStart && filters.availEnd ? ' and dates' : ''} also apply.
+                </p>
               )}
               <div className={styles.actions}>
                 {canApply && (
-                  <button
-                    type="button"
-                    className={styles.primary}
-                    onClick={applyInterpretation}
-                    disabled={status === 'locating'}
-                  >
-                    {status === 'locating' ? 'Finding place' : 'Apply'}
-                  </button>
+                  <button type="button" className={styles.primary} onClick={approve}>Yes, show results</button>
                 )}
-                <button type="button" className={styles.secondary} onClick={dismissSmart}>
-                  {canApply ? 'Cancel' : 'Close'}
-                </button>
-              </div>
-            </>
-          )}
-
-          {status === 'applied' && (
-            <>
-              <p className={styles.text} role="status">{message}</p>
-              <div className={styles.actions}>
-                <button type="button" className={styles.secondary} onClick={dismissSmart}>Close</button>
+                <button type="button" className={styles.secondary} onClick={retype}>No, I&apos;ll retype</button>
               </div>
             </>
           )}

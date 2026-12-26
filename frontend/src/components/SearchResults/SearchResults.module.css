@@ -1,0 +1,99 @@
+.panel {
+  display: flex;
+  flex-direction: column;
+  width: 280px;
+  flex-shrink: 0;
+  min-height: 0;
+  background: #fff;
+  border-right: 1px solid var(--color-border);
+  color: var(--color-text);
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  padding: var(--space-md) var(--space-md) 0;
+}
+
+.title { margin: 0; font-size: 16px; }
+
+.clear {
+  min-height: 40px;
+  padding: 0 var(--space-sm);
+  font: inherit;
+  font-size: var(--text-sm);
+  color: var(--color-primary);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+}
+
+.conditions,
+.text {
+  margin: 0;
+  padding: var(--space-xs) var(--space-md) var(--space-sm);
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+}
+
+.conditions { color: var(--color-text-muted); border-bottom: 1px solid var(--color-border); }
+
+.empty { display: flex; flex-direction: column; overflow-y: auto; }
+
+.option,
+.item {
+  min-height: 44px;
+  font: inherit;
+  font-size: var(--text-sm);
+  color: var(--color-text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.option {
+  margin: 0 var(--space-md) var(--space-sm);
+  padding: var(--space-sm);
+  background: var(--color-primary-light);
+  border: 1px solid var(--color-primary);
+  border-radius: var(--radius-sm);
+}
+
+.list { margin: 0; padding: 0; list-style: none; overflow-y: auto; }
+
+.item {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  width: 100%;
+  padding: var(--space-sm) var(--space-md);
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.item:hover,
+.item[aria-current='true'] { background: var(--color-primary-light); }
+
+.state { color: var(--color-text-muted); }
+
+.clear:focus-visible,
+.option:focus-visible,
+.item:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
+
+@media (max-width: 640px) {
+  .panel {
+    position: absolute;
+    z-index: 900;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: auto;
+    max-height: 40%;
+    padding-bottom: 72px; /* clear the floating Filters button */
+    border-right: none;
+    border-top: 1px solid var(--color-border);
+  }
+  .behindDetail { display: none; }
+}

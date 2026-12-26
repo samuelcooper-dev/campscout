@@ -1,15 +1,18 @@
 import { useEffect, useRef, useState } from 'react'
 import { fetchCampgrounds } from '../api/client.js'
+import { queryFor } from '../search/params.js'
 
 const PAGE_SIZE = 200
 
 export function useCampgrounds(bbox, filters, region) {
-  const [campgrounds, setCampgrounds] = useState([])
+  const [data, setData] = useState({ campgrounds: [], loadedFor: null, failed: false })
   const [loading, setLoading] = useState(false)
   const timerRef = useRef(null)
+  // A search covers the whole region, so moving the map does not change it.
+  const area = filters.search ? null : bbox
 
   useEffect(() => {
-    if (!bbox && !region) return
+    if (!area && !region) return
     clearTimeout(timerRef.current)
     let stale = false
     timerRef.current = setTimeout(async () => {
@@ -19,15 +22,18 @@ export function useCampgrounds(bbox, filters, region) {
         // until every matching campground has been loaded.
         let items = []
         while (true) {
-          const page = await fetchCampgrounds({ bbox, region, ...filters, limit: PAGE_SIZE, offset: items.length })
+          const page = await fetchCampgrounds({ bbox: area, region, ...queryFor(filters), limit: PAGE_SIZE, offset: items.length })
           if (stale) return
           const batch = page.items ?? []
           items = items.concat(batch)
           if (batch.length < PAGE_SIZE || items.length >= (page.total ?? 0)) break
         }
-        setCampgrounds(items)
+        setData({ campgrounds: items, loadedFor: filters, failed: false })
       } catch (err) {
-        if (!stale) console.error('fetchCampgrounds failed:', err)
+        if (!stale) {
+          console.error('fetchCampgrounds failed:', err)
+          setData({ campgrounds: [], loadedFor: filters, failed: true })
+        }
       } finally {
         if (!stale) setLoading(false)
       }
@@ -36,7 +42,7 @@ export function useCampgrounds(bbox, filters, region) {
       stale = true
       clearTimeout(timerRef.current)
     }
-  }, [bbox, filters, region])
+  }, [area, filters, region])
 
-  return { campgrounds, loading }
+  return { ...data, loading }
 }
