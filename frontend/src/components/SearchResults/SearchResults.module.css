@@ -82,7 +82,7 @@
 .option:focus-visible,
 .item:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
 
-@media (max-width: 640px) {
+@media (max-width: 768px) {
   .panel {
     position: absolute;
     z-index: 900;

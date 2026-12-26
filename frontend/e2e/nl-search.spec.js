@@ -157,6 +157,19 @@ test('the Search button stays on screen on a phone', async ({ page }) => {
   expect(box.x + box.width).toBeLessThanOrEqual(390)
 })
 
+test('filters can still be opened on a phone while results are showing', async ({ page }) => {
+  await setup(page, ok(INTERPRETED))
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.getByPlaceholder(PLACEHOLDER).fill('near Asheville')
+  await page.getByPlaceholder(PLACEHOLDER).press('Enter')
+  await page.getByRole('button', { name: 'Yes, show results' }).click()
+  await expect(page.getByRole('region', { name: 'Search results' })).toBeVisible()
+
+  // click() fails if another element covers the button.
+  await page.getByRole('button', { name: 'Toggle filters' }).click({ timeout: 5000 })
+  await page.getByRole('button', { name: 'Electricity' }).click({ timeout: 5000 })
+})
+
 for (const [status, detail] of [
   [503, 'Smart search is unavailable right now. Use the filters instead.'],
   [429, 'Too many searches. Wait a minute and try again.'],
