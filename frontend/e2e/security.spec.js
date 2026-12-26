@@ -25,7 +25,7 @@ async function routeDetail(page, overrides) {
       body: JSON.stringify({
         sites: [{
           rec_campsite_id: '1', name: 'Site 1', loop: 'A', site_type: 'STANDARD NONELECTRIC',
-          reserve_type: 'online', available_dates: [params.get('start')], total_dates: 2,
+          reserve_type: 'online', available_dates: [params.get('start'), new Date(Date.parse(params.get('start')) + 86400000).toISOString().slice(0, 10)], total_dates: 2,
         }],
         available_site_count: 1, fcfs_only: false, walk_in_only: false, no_data: false, syncing: false,
         start: params.get('start'), end: params.get('end'),
