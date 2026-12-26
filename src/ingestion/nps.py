@@ -45,66 +45,77 @@ def _get(client: httpx.Client, url: str, **kwargs) -> dict:
     raise RuntimeError(f"Still rate-limited after 5 attempts: {url}")
 
 
-def ingest_campgrounds(client: httpx.Client, db, states: list[str], limit: int | None) -> list[str]:
+def ingest_campgrounds(
+    client: httpx.Client, db, states: list[str], limit: int | None
+) -> tuple[list[str], list[str]]:
     """
     Fetch NPS campgrounds for the given states.
     Writes each campground to raw_nps_campgrounds.
-    Returns deduplicated list of park codes seen (used to fetch alerts).
+    Returns (park codes seen, used to fetch alerts; states that failed).
+
+    The session is committed before each request, so no connection is held during HTTP calls.
     """
     park_codes: set[str] = set()
+    failed_states: list[str] = []
     count = 0
 
     for state in states:
         log.info("Fetching NPS campgrounds state=%s", state)
         start = 0
+        try:
+            while True:
+                data = _get(
+                    client,
+                    f"{BASE_URL}/campgrounds",
+                    params={"stateCode": state, "limit": PAGE_SIZE, "start": start},
+                )
+                records = data.get("data", [])
+                if not records:
+                    break
 
-        while True:
-            data = _get(
-                client,
-                f"{BASE_URL}/campgrounds",
-                params={"stateCode": state, "limit": PAGE_SIZE, "start": start},
-            )
-            records = data.get("data", [])
-            if not records:
-                break
+                # One raw row per NPS campground (the alerts and tags steps read these as
+                # reference data): drop the old rows for this page in the same transaction.
+                db.query(RawNpsCampground).filter(
+                    RawNpsCampground.nps_id.in_([r["id"] for r in records])
+                ).delete(synchronize_session=False)
 
-            # One raw row per NPS campground (the alerts and tags steps read these as
-            # reference data): drop the old rows for this page in the same transaction.
-            db.query(RawNpsCampground).filter(
-                RawNpsCampground.nps_id.in_([r["id"] for r in records])
-            ).delete(synchronize_session=False)
+                for rec in records:
+                    db.add(RawNpsCampground(nps_id=rec["id"], payload=rec))
+                    park_codes.add(rec["parkCode"])
+                    count += 1
+                    if limit and count >= limit:
+                        db.commit()
+                        log.info("Reached limit=%d, stopping campground fetch", limit)
+                        return list(park_codes), failed_states
 
-            for rec in records:
-                db.add(RawNpsCampground(nps_id=rec["id"], payload=rec))
-                park_codes.add(rec["parkCode"])
-                count += 1
-                if limit and count >= limit:
-                    db.commit()
-                    log.info("Reached limit=%d, stopping campground fetch", limit)
-                    return list(park_codes)
+                db.commit()
 
-            db.commit()
-
-            total = int(data.get("total", 0))
-            start += PAGE_SIZE
-            if start >= total:
-                break
-            time.sleep(0.5)
+                total = int(data.get("total", 0))
+                start += PAGE_SIZE
+                if start >= total:
+                    break
+                time.sleep(0.5)
+        except Exception as exc:
+            db.rollback()
+            failed_states.append(state)
+            log.error("NPS campground fetch failed state=%s: %s", state, exc)
 
     log.info("Ingested %d NPS campgrounds across %d parks", count, len(park_codes))
-    return list(park_codes)
+    return list(park_codes), failed_states
 
 
-def ingest_alerts(client: httpx.Client, db, park_codes: list[str]) -> None:
+def ingest_alerts(client: httpx.Client, db, park_codes: list[str]) -> tuple[int, int]:
     """
     Fetch alerts for each park code.
     Writes one row to raw_nps_alerts per park (payload = list of alert objects).
+    Returns (parks succeeded, parks failed).
 
     NPS alerts are freeform prose — the transform layer parses them,
     not this function.
     """
+    ok = failed = 0
     for code in park_codes:
-        log.info("Fetching alerts parkCode=%s", code)
+        log.debug("Fetching alerts parkCode=%s", code)
         try:
             data = _get(
                 client,
@@ -116,12 +127,17 @@ def ingest_alerts(client: httpx.Client, db, park_codes: list[str]) -> None:
             db.query(RawNpsAlerts).filter_by(park_code=code).delete(synchronize_session=False)
             db.add(RawNpsAlerts(park_code=code, payload=alerts))
             db.commit()
-            log.info("Stored %d alerts parkCode=%s", len(alerts), code)
+            ok += 1
         except Exception as exc:
             # A single park failing should not stop the rest.
+            db.rollback()
+            failed += 1
             log.error("Alert fetch failed parkCode=%s: %s", code, exc)
 
         time.sleep(0.3)
+
+    log.info("NPS alerts fetched: %d parks ok, %d failed", ok, failed)
+    return ok, failed
 
 
 def run(
@@ -148,7 +164,7 @@ def run(
         httpx.Client(headers={"X-Api-Key": api_key}, timeout=30) as client,
         SessionLocal() as db,
     ):
-        park_codes = ingest_campgrounds(client, db, states, limit)
+        park_codes, _ = ingest_campgrounds(client, db, states, limit)
         ingest_alerts(client, db, park_codes)
 
 

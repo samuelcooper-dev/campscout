@@ -2,12 +2,13 @@ name: Weekly Metadata Sync
 
 on:
   schedule:
-    # Sundays at 03:00 UTC, away from the daily sync windows
+    # Sundays at 03:00 UTC, away from the availability sync windows
     - cron: '0 3 * * 0'
   workflow_dispatch:
 
+# One metadata run at a time, and never cancel one that is mid-write.
 concurrency:
-  group: daily-sync
+  group: metadata-sync
   cancel-in-progress: false
 
 permissions:
@@ -30,7 +31,7 @@ jobs:
       - run: pip install -r requirements.txt
 
       - name: Sync metadata for all regions
-        run: python -m src.flows.pipeline --national
+        run: python -m src.flows.pipeline --job metadata
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           RECREATION_GOV_API_KEY: ${{ secrets.RECREATION_GOV_API_KEY }}
@@ -47,4 +48,4 @@ jobs:
           gh issue create \
             --repo "${{ github.repository }}" \
             --title "Weekly metadata sync failed" \
-            --body "The weekly metadata sync failed or timed out. Run: ${RUN_URL}"
+            --body "The weekly metadata sync failed, was partial or timed out. Run: ${RUN_URL}"

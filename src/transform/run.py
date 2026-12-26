@@ -29,12 +29,13 @@ from typing import Iterable
 
 import httpx
 from dotenv import load_dotenv
-from sqlalchemy import text
+from sqlalchemy import DateTime, bindparam, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from ..ingestion.env import get_env
 from ..ingestion.noaa import store_forecast
+from ..ingestion.recreation_gov import MONTHS_AHEAD
 from ..models.amenity_flags import AmenityFlag, dict_to_flags
 from ..storage.database import SessionLocal
 from ..storage.models import (
@@ -244,13 +245,23 @@ def transform_noaa_bootstrap(db: Session, region: str | None = None, since: date
     to resolve its coordinates to a forecast grid, then store the forecast.
     The grid is stored on the campground, so only new campgrounds cost anything.
     """
-    q = db.query(Campground).filter(Campground.noaa_grid_id.is_(None), Campground.location.isnot(None))
+    sql = (
+        "SELECT id, name, ST_Y(location::geometry), ST_X(location::geometry) FROM campgrounds "
+        "WHERE noaa_grid_id IS NULL AND location IS NOT NULL"
+    )
+    params: dict = {}
     if region:
-        q = q.filter(Campground.region_id == region)
-    unbooted = q.all()
+        sql += " AND region_id = :region"
+        params["region"] = region
+    unbooted = [tuple(row) for row in db.execute(text(sql), params).fetchall()]
+    db.commit()  # release the connection before calling NOAA
     log.info("Bootstrapping NOAA for %d campgrounds", len(unbooted))
     if not unbooted:
         return
+
+    def save(cg_id: int, **values) -> None:
+        db.query(Campground).filter(Campground.id == cg_id).update(values, synchronize_session=False)
+        db.commit()
 
     ua = get_env("NOAA_USER_AGENT", "campscout")
     with httpx.Client(
@@ -258,41 +269,30 @@ def transform_noaa_bootstrap(db: Session, region: str | None = None, since: date
         timeout=15,
         follow_redirects=True,
     ) as client:
-        for cg in unbooted:
-            # Extract lat/lon from PostGIS geometry
-            row = db.execute(
-                text("SELECT ST_Y(location::geometry), ST_X(location::geometry) FROM campgrounds WHERE id = :id"),
-                {"id": cg.id},
-            ).fetchone()
-            if row is None:
-                continue
-            lat, lon = row
-
+        for cg_id, name, lat, lon in unbooted:
             try:
                 points = _noaa_get(client, f"{NOAA_BASE}/points/{lat:.4f},{lon:.4f}")
             except Exception as exc:
-                log.warning("NOAA Points failed campground=%s: %s — marking stale", cg.name, exc)
-                cg.weather_stale = True
-                db.commit()
+                log.warning("NOAA Points failed campground=%s: %s — marking stale", name, exc)
+                save(cg_id, weather_stale=True)
                 time.sleep(1)
                 continue
 
             props = points["properties"]
-            cg.noaa_grid_id = f"{props['gridId']}/{props['gridX']}/{props['gridY']}"
-            cg.noaa_forecast_url = props["forecast"]
-            cg.weather_stale = False
+            grid_id = f"{props['gridId']}/{props['gridX']}/{props['gridY']}"
+            values = {"noaa_grid_id": grid_id, "noaa_forecast_url": props["forecast"], "weather_stale": False}
 
             # Fetch and store the forecast in the raw table (one row per grid)
             try:
                 forecast = _noaa_get(client, props["forecast"])
-                store_forecast(db, cg.noaa_grid_id, forecast["properties"])
-                cg.weather_fetched_at = datetime.now(timezone.utc)
+                store_forecast(db, grid_id, forecast["properties"])
+                values["weather_fetched_at"] = datetime.now(timezone.utc)
             except Exception as exc:
-                log.warning("Forecast fetch failed grid=%s: %s — marking stale", cg.noaa_grid_id, exc)
-                cg.weather_stale = True
+                log.warning("Forecast fetch failed grid=%s: %s — marking stale", grid_id, exc)
+                values["weather_stale"] = True
 
-            db.commit()
-            log.info("Bootstrapped NOAA for campground=%s grid=%s", cg.name, cg.noaa_grid_id)
+            save(cg_id, **values)
+            log.info("Bootstrapped NOAA for campground=%s grid=%s", name, grid_id)
             time.sleep(1)
 
 
@@ -398,6 +398,104 @@ def transform_campsites(db: Session, region: str | None = None, since: datetime 
 # Step 5: availability (upsert model)
 # ---------------------------------------------------------------------------
 
+def _offered(payload: dict, site_ids: dict[str, int], first: date, last: date) -> dict[tuple, str]:
+    """{(campsite id, date): status} for the bookable dates of `payload` within [first, last)."""
+    offered: dict[tuple, str] = {}
+    for rec_site_id, site_data in payload.get("campsites", {}).items():
+        site_id = site_ids.get(rec_site_id)
+        if site_id is None or site_data.get("type_of_use") == "Day":
+            continue
+        for dt_str, status in site_data.get("availabilities", {}).items():
+            # "Not Reservable" dates are not stored; a row that turns into one is deleted.
+            if status == "Not Reservable":
+                continue
+            try:
+                day = date.fromisoformat(dt_str[:10])
+            except ValueError:
+                continue
+            if first <= day < last:
+                offered[(site_id, day)] = status
+    return offered
+
+
+def apply_facility_availability(db: Session, facility_id: str, since: datetime | None = None) -> int:
+    """
+    Apply one facility's raw availability rows in a single transaction.
+
+    For each fetched month only changed rows are written, and dates that are no
+    longer offered are deleted. Months that were not fetched are left alone, and
+    the campground is marked fresh only when every month was fetched.
+    Returns the number of rows inserted, updated or deleted.
+    """
+    cg_id = db.query(Campground.id).filter(Campground.rec_facility_id == facility_id).scalar()
+    if cg_id is None:
+        return 0
+    q = db.query(RawRecAvailability).filter(RawRecAvailability.facility_id == facility_id)
+    if since is not None:
+        q = q.filter(RawRecAvailability.fetched_at >= since)
+    raws = q.order_by(RawRecAvailability.fetched_at.asc(), RawRecAvailability.id.asc()).all()
+    if not raws:
+        return 0
+
+    latest = {raw.month: raw for raw in raws}  # oldest first, so the newest wins
+    site_ids = dict(
+        db.query(Campsite.rec_campsite_id, Campsite.id).filter(Campsite.campground_id == cg_id).all()
+    )
+    today = date.today()
+    changes = 0
+
+    for month, raw in sorted(latest.items()):
+        first = max(month, today)
+        last = date(month.year + month.month // 12, month.month % 12 + 1, 1)
+        offered = _offered(raw.payload, site_ids, first, last)
+        existing = {
+            (row.campsite_id, row.date): (row.id, row.status)
+            for row in db.query(
+                AvailabilitySnapshot.id, AvailabilitySnapshot.campsite_id,
+                AvailabilitySnapshot.date, AvailabilitySnapshot.status,
+            ).filter(
+                AvailabilitySnapshot.campsite_id.in_(list(site_ids.values())),
+                AvailabilitySnapshot.date >= first,
+                AvailabilitySnapshot.date < last,
+            )
+        }
+
+        upserts = [
+            {"campsite_id": key[0], "date": key[1], "status": status, "fetched_at": raw.fetched_at}
+            for key, status in offered.items()
+            if key not in existing or existing[key][1] != status
+        ]
+        gone = [row_id for key, (row_id, _) in existing.items() if key not in offered]
+
+        for chunk in _chunks(upserts, 1000):
+            stmt = pg_insert(AvailabilitySnapshot)
+            db.execute(
+                stmt.on_conflict_do_update(
+                    index_elements=["campsite_id", "date"],
+                    set_={"status": stmt.excluded.status, "fetched_at": stmt.excluded.fetched_at},
+                ),
+                chunk,
+            )
+        for chunk in _chunks(gone, 1000):
+            db.query(AvailabilitySnapshot).filter(AvailabilitySnapshot.id.in_(chunk)).delete(
+                synchronize_session=False
+            )
+        changes += len(upserts) + len(gone)
+
+    if len(latest) >= MONTHS_AHEAD:
+        db.execute(
+            text("UPDATE campgrounds SET availability_fetched_at = :t WHERE id = :id").bindparams(
+                bindparam("t", type_=DateTime(timezone=True))
+            ),
+            {"t": max(raw.fetched_at for raw in latest.values()), "id": cg_id},
+        )
+    db.query(RawRecAvailability).filter(RawRecAvailability.id.in_([r.id for r in raws])).delete(
+        synchronize_session=False
+    )
+    db.commit()
+    return changes
+
+
 def transform_availability(
     db: Session,
     region: str | None = None,
@@ -405,109 +503,29 @@ def transform_availability(
     regions: list[str] | None = None,
 ) -> None:
     """
-    Populate availability_snapshots from raw_rec_availability.
-    Uses upsert (ON CONFLICT DO UPDATE) — not append.
-    Bulk-inserts in chunks to avoid per-row round-trips.
+    Apply every unprocessed raw_rec_availability row, one facility at a time.
+    The availability job applies each facility as it is fetched; this step is for
+    reprocessing and for rows left behind by a run that stopped part way.
 
-    Only processes campsites whose campground belongs to the selected regions
-    (`region`, else `regions`, else Southeast only). This keeps the
-    availability_snapshots table within Neon's 512 MB free-tier limit.
+    Only processes campgrounds in the selected regions (`region`, else `regions`,
+    else Southeast only), to keep availability_snapshots within Neon's limit.
     """
     if region:
         regions = [region]
     elif regions is None:
         regions = ["southeast"]
 
-    # rec_campsite_id → internal campsite.id, for allowed regions only
-    site_id_map: dict[str, int] = {
-        rec_id: cid
-        for rec_id, cid in db.query(Campsite.rec_campsite_id, Campsite.id)
-        .join(Campground, Campsite.campground_id == Campground.id)
-        .filter(Campground.region_id.in_(regions))
-        .all()
-    }
-
-    # facility_id → campground id (for the timestamp update)
-    facility_cg_map: dict[str, int] = {
-        fid: cid
-        for fid, cid in db.query(Campground.rec_facility_id, Campground.id)
-        .filter(Campground.region_id.in_(regions))
-        .all()
-    }
-
-    q = db.query(RawRecAvailability.id).filter(RawRecAvailability.facility_id.in_(list(facility_cg_map)))
+    in_regions = db.query(Campground.rec_facility_id).filter(Campground.region_id.in_(regions))
+    q = db.query(RawRecAvailability.facility_id).filter(
+        RawRecAvailability.facility_id.in_(in_regions.scalar_subquery())
+    )
     if since is not None:
         q = q.filter(RawRecAvailability.fetched_at >= since)
-    raw_ids = [r[0] for r in q.order_by(RawRecAvailability.fetched_at.asc(), RawRecAvailability.id.asc()).all()]
-    log.info("Processing %d raw availability rows (regions: %s)", len(raw_ids), regions)
+    facility_ids = [r[0] for r in q.distinct().all()]
+    log.info("Processing raw availability for %d facilities (regions: %s)", len(facility_ids), regions)
 
-    upserted = 0
-    CHUNK = 1000
-    fetched_by_facility: dict[str, datetime] = {}
-
-    def flush(batch: list[dict]) -> None:
-        stmt = pg_insert(AvailabilitySnapshot)
-        db.execute(
-            stmt.on_conflict_do_update(
-                index_elements=["campsite_id", "date"],
-                set_={"status": stmt.excluded.status, "fetched_at": stmt.excluded.fetched_at},
-            ),
-            batch,
-        )
-        db.commit()
-
-    for id_chunk in _chunks(raw_ids, 50):
-        raws = (
-            db.query(RawRecAvailability)
-            .filter(RawRecAvailability.id.in_(id_chunk))
-            .order_by(RawRecAvailability.fetched_at.asc(), RawRecAvailability.id.asc())
-            .all()
-        )
-        for raw in raws:
-            batch: list[dict] = []
-            for rec_site_id, site_data in raw.payload.get("campsites", {}).items():
-                if site_data.get("type_of_use") == "Day":
-                    continue
-                internal_id = site_id_map.get(rec_site_id)
-                if internal_id is None:
-                    continue
-
-                for dt_str, status in site_data.get("availabilities", {}).items():
-                    # Skip non-reservable dates — only Available/Reserved matter and
-                    # "Not Reservable" would bloat the table for no query benefit.
-                    if status == "Not Reservable":
-                        continue
-                    try:
-                        snap_date = date.fromisoformat(dt_str[:10])
-                    except ValueError:
-                        continue
-                    batch.append({
-                        "campsite_id": internal_id,
-                        "date": snap_date,
-                        "status": status,
-                        "fetched_at": raw.fetched_at,
-                    })
-                    if len(batch) >= CHUNK:
-                        flush(batch)
-                        upserted += len(batch)
-                        batch = []
-            if batch:
-                flush(batch)
-                upserted += len(batch)
-            prev = fetched_by_facility.get(raw.facility_id)
-            if prev is None or raw.fetched_at > prev:
-                fetched_by_facility[raw.facility_id] = raw.fetched_at
-        log.info("  ...%d snapshots upserted", upserted)
-
-    # Record when each processed campground's availability was last refreshed
-    for fid, fetched in fetched_by_facility.items():
-        db.execute(
-            text("UPDATE campgrounds SET availability_fetched_at = :t WHERE id = :id"),
-            {"t": fetched, "id": facility_cg_map[fid]},
-        )
-    db.commit()
-    log.info("Availability snapshots: %d upserted", upserted)
-    _delete_raw(db, RawRecAvailability, raw_ids)
+    changes = sum(apply_facility_availability(db, fid, since=since) for fid in facility_ids)
+    log.info("Availability snapshots: %d rows changed", changes)
 
 
 # ---------------------------------------------------------------------------
