@@ -111,6 +111,15 @@ def fetch_grids(grids: dict[str, str], workers: int) -> tuple[int, int]:
         )
     for (grid_id, _), exc in result.failed:
         log.warning("NOAA forecast failed grid=%s: %s", grid_id, exc)
+    if result.failed:
+        # The last forecast stays; the app says it may be outdated.
+        with SessionLocal() as db:
+            for (grid_id, _), _exc in result.failed:
+                db.execute(
+                    text("UPDATE campgrounds SET weather_stale = true WHERE noaa_grid_id = :g"),
+                    {"g": grid_id},
+                )
+            db.commit()
     return len(result.succeeded), len(result.failed)
 
 

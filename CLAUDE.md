@@ -109,8 +109,10 @@ Copy `.env.example` to `.env` and fill in:
 The pipeline, API and dashboard are built and deployed.
 
 - Ingestion for Recreation.gov, NPS and NOAA lives in `src/ingestion/`, with
-  entity resolution and keyword tag extraction in `src/transform/`. A scheduled
-  GitHub Actions workflow runs the sync for all six regions.
+  entity resolution and keyword tag extraction in `src/transform/`. Three
+  scheduled GitHub Actions workflows run it: availability (Southeast, twice a
+  day), conditions (weather and alerts, every 6 hours) and metadata (all six
+  regions, weekly).
 - The FastAPI service in `src/api/` serves regions, campgrounds (with filters),
   availability, weather and alerts.
 - The React frontend in `frontend/` has a home screen with six region cards

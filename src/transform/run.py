@@ -532,6 +532,17 @@ def transform_availability(
 # Step 6: alerts
 # ---------------------------------------------------------------------------
 
+def alert_upsert(values: dict):
+    """Insert an alert, or overwrite the stored copy with what NPS returns now."""
+    stmt = pg_insert(CampgroundAlert).values(**values)
+    return stmt.on_conflict_do_update(
+        index_elements=["campground_id", "nps_alert_id"],
+        set_={c: getattr(stmt.excluded, c) for c in (
+            "title", "description", "category", "published_at", "fetched_at",
+        )},
+    )
+
+
 def transform_alerts(db: Session, region: str | None = None, since: datetime | None = None) -> None:
     """Populate campground_alerts from raw_nps_alerts."""
     raw_rows = _raw_query(db, RawNpsAlerts, since).all()
@@ -586,20 +597,16 @@ def transform_alerts(db: Session, region: str | None = None, since: datetime | N
                     except ValueError:
                         pass
 
-                stmt = (
-                    pg_insert(CampgroundAlert)
-                    .values(
-                        campground_id=cg_id,
-                        nps_alert_id=alert["id"],
-                        title=alert.get("title", ""),
-                        description=alert.get("description"),
-                        category=alert.get("category"),
-                        affects_whole_campground=True,
-                        published_at=published,
-                        fetched_at=raw.fetched_at,
-                    )
-                    .on_conflict_do_nothing()
-                )
+                stmt = alert_upsert({
+                    "campground_id": cg_id,
+                    "nps_alert_id": alert["id"],
+                    "title": alert.get("title", ""),
+                    "description": alert.get("description"),
+                    "category": alert.get("category"),
+                    "affects_whole_campground": True,
+                    "published_at": published,
+                    "fetched_at": raw.fetched_at,
+                })
                 db.execute(stmt)
                 inserted += 1
 
