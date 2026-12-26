@@ -19,6 +19,7 @@ import httpx
 from dotenv import load_dotenv
 
 from .env import get_env
+from .throttle import RateLimiter, get_json
 from ..storage.database import SessionLocal
 from ..storage.raw_models import RawRecAvailability, RawRecCampsite, RawRecFacility
 
@@ -44,6 +45,19 @@ DEFAULT_REGIONS = ["southeast"]
 
 PAGE_SIZE = 50
 MONTHS_AHEAD = 3  # rolling 90-day window
+AVAILABILITY_MIN_AGE_HOURS = 12
+
+
+def _requests_per_second() -> float:
+    try:
+        rate = float(os.environ.get("RECGOV_REQUESTS_PER_SECOND", "").strip())
+    except ValueError:
+        return 2.0
+    return rate if rate > 0 else 2.0
+
+
+# One limiter for every worker and both recreation.gov APIs.
+limiter = RateLimiter(min_interval=1 / _requests_per_second())
 
 
 def _month_start(year: int, month: int) -> date:
@@ -54,71 +68,68 @@ def _month_start(year: int, month: int) -> date:
 
 
 def _get(client: httpx.Client, url: str, **kwargs) -> dict:
-    """GET with exponential backoff on 429 rate-limit responses."""
-    wait = 2
-    for attempt in range(5):
-        resp = client.get(url, **kwargs)
-        if resp.status_code == 429:
-            log.warning("Rate limited (attempt %d), backing off %ds", attempt + 1, wait)
-            time.sleep(wait)
-            wait *= 2
-            continue
-        resp.raise_for_status()
-        return resp.json()
-    raise RuntimeError(f"Still rate-limited after 5 attempts: {url}")
+    """GET paced by the shared limiter; a 429 pauses every worker."""
+    return get_json(client, url, limiter, **kwargs)
 
 
-def ingest_facilities(client: httpx.Client, db, states: list[str], limit: int | None) -> list[str]:
+def ingest_facilities(
+    client: httpx.Client, db, states: list[str], limit: int | None
+) -> tuple[list[str], list[str]]:
     """
     Fetch all campground facilities for the given states.
     Writes each facility to raw_rec_facilities.
-    Returns list of facility IDs ingested.
+    Returns (facility IDs ingested, states that failed). One state failing does not stop the rest.
+
+    The session is committed before each request, so no connection is held during HTTP calls.
     """
     facility_ids: list[str] = []
+    failed_states: list[str] = []
 
     for state in states:
         log.info("Fetching facilities state=%s", state)
         offset = 0
+        try:
+            while True:
+                data = _get(
+                    client,
+                    f"{RIDB_URL}/facilities",
+                    params={
+                        "state": state,
+                        "activity": "9",  # CAMPING activity ID in RIDB
+                        "limit": PAGE_SIZE,
+                        "offset": offset,
+                        "full": "true",
+                    },
+                )
+                records = data.get("RECDATA", [])
+                if not records:
+                    break
 
-        while True:
-            data = _get(
-                client,
-                f"{RIDB_URL}/facilities",
-                params={
-                    "state": state,
-                    "activity": "9",  # CAMPING activity ID in RIDB
-                    "limit": PAGE_SIZE,
-                    "offset": offset,
-                    "full": "true",
-                },
-            )
-            records = data.get("RECDATA", [])
-            if not records:
-                break
+                # One raw row per facility: drop the old rows for this page in the same transaction.
+                db.query(RawRecFacility).filter(
+                    RawRecFacility.facility_id.in_([r["FacilityID"] for r in records])
+                ).delete(synchronize_session=False)
 
-            # One raw row per facility: drop the old rows for this page in the same transaction.
-            db.query(RawRecFacility).filter(
-                RawRecFacility.facility_id.in_([r["FacilityID"] for r in records])
-            ).delete(synchronize_session=False)
+                for rec in records:
+                    db.add(RawRecFacility(facility_id=rec["FacilityID"], payload=rec))
+                    facility_ids.append(rec["FacilityID"])
+                    if limit and len(facility_ids) >= limit:
+                        db.commit()
+                        log.info("Reached limit=%d, stopping facility fetch", limit)
+                        return facility_ids, failed_states
 
-            for rec in records:
-                db.add(RawRecFacility(facility_id=rec["FacilityID"], payload=rec))
-                facility_ids.append(rec["FacilityID"])
-                if limit and len(facility_ids) >= limit:
-                    db.commit()
-                    log.info("Reached limit=%d, stopping facility fetch", limit)
-                    return facility_ids
+                db.commit()
 
-            db.commit()
+                total = int(data.get("METADATA", {}).get("RESULTS", {}).get("TOTAL_COUNT", 0))
+                offset += PAGE_SIZE
+                if offset >= total:
+                    break
+        except Exception as exc:
+            db.rollback()
+            failed_states.append(state)
+            log.error("Facility fetch failed state=%s: %s", state, exc)
 
-            total = int(data.get("METADATA", {}).get("RESULTS", {}).get("TOTAL_COUNT", 0))
-            offset += PAGE_SIZE
-            if offset >= total:
-                break
-
-            time.sleep(0.5)  # polite paging delay
-
-    return facility_ids
+    return facility_ids, failed_states
 
 
 def ingest_campsites(client: httpx.Client, db, facility_id: str) -> None:
@@ -126,7 +137,7 @@ def ingest_campsites(client: httpx.Client, db, facility_id: str) -> None:
     Fetch all campsites for a facility.
     Writes one row to raw_rec_campsites with the full list as payload.
     """
-    log.info("Fetching campsites facility=%s", facility_id)
+    log.debug("Fetching campsites facility=%s", facility_id)
     offset = 0
     all_sites: list[dict] = []
 
@@ -145,78 +156,91 @@ def ingest_campsites(client: httpx.Client, db, facility_id: str) -> None:
         offset += PAGE_SIZE
         if offset >= total:
             break
-        time.sleep(0.3)
 
     if all_sites:
         # One raw row per facility: replace the old one in the same transaction.
         db.query(RawRecCampsite).filter_by(facility_id=facility_id).delete(synchronize_session=False)
         db.add(RawRecCampsite(facility_id=facility_id, payload=all_sites))
         db.commit()
-        log.info("Stored %d campsites facility=%s", len(all_sites), facility_id)
+        log.debug("Stored %d campsites facility=%s", len(all_sites), facility_id)
     else:
-        log.info("No campsites found facility=%s", facility_id)
+        log.debug("No campsites found facility=%s", facility_id)
 
 
-def ingest_availability(client: httpx.Client, db, facility_id: str, months_ahead: int = MONTHS_AHEAD) -> None:
+def ingest_availability(
+    client: httpx.Client,
+    facility_id: str,
+    months_ahead: int = MONTHS_AHEAD,
+    session_factory=None,
+) -> list[date]:
     """
-    Fetch availability for the next N months.
-    Writes one row to raw_rec_availability per month.
+    Fetch availability for the next N months and store one raw row per month fetched.
+    Returns the months that failed (empty when everything was fetched).
 
     Uses the unofficial recreation.gov availability endpoint (not RIDB).
-
     Skips if the campground was fetched within the last 12 hours.
+
+    No database connection is held while requests are in flight. The campground is
+    not marked fresh here: the transform does that, and only for a complete fetch.
     """
     from ..storage.models import Campground
 
-    cg = db.query(Campground).filter_by(rec_facility_id=facility_id).one_or_none()
-    if cg is not None and cg.availability_fetched_at is not None:
-        age_hours = (datetime.now(timezone.utc) - cg.availability_fetched_at).total_seconds() / 3600
-        if age_hours < 12:
+    session_factory = session_factory or SessionLocal
+    with session_factory() as db:
+        fetched_at = (
+            db.query(Campground.availability_fetched_at)
+            .filter(Campground.rec_facility_id == facility_id)
+            .scalar()
+        )
+    if fetched_at is not None:
+        if fetched_at.tzinfo is None:
+            fetched_at = fetched_at.replace(tzinfo=timezone.utc)
+        age_hours = (datetime.now(timezone.utc) - fetched_at).total_seconds() / 3600
+        if age_hours < AVAILABILITY_MIN_AGE_HOURS:
             log.info("Skipping availability facility=%s (fetched %.1fh ago)", facility_id, age_hours)
-            return
+            return []
 
     today = date.today()
     base = _month_start(today.year, today.month)
+    months = [_month_start(base.year, base.month + i) for i in range(months_ahead)]
 
-    for i in range(months_ahead):
-        month = _month_start(base.year, base.month + i)
-        start_str = f"{month.strftime('%Y-%m-01')}T00:00:00.000Z"
-        log.info("Fetching availability facility=%s month=%s", facility_id, month)
-
+    payloads: dict[date, dict] = {}
+    failed: list[date] = []
+    for i, month in enumerate(months):
+        log.debug("Fetching availability facility=%s month=%s", facility_id, month)
         try:
             data = _get(
                 client,
                 f"{AVAIL_URL}/{facility_id}/month",
-                params={"start_date": start_str},
+                params={"start_date": f"{month.isoformat()}T00:00:00.000Z"},
             )
-            # One raw row per (facility, month): replace the old one in the same transaction.
-            db.query(RawRecAvailability).filter_by(
-                facility_id=facility_id, month=month
-            ).delete(synchronize_session=False)
-            db.add(RawRecAvailability(
-                facility_id=facility_id,
-                month=month,
-                payload=data,
-            ))
-            db.commit()
+            if not isinstance(data.get("campsites"), dict):
+                raise ValueError("response has no campsites object")
+            payloads[month] = data
         except httpx.HTTPStatusError as exc:
-            # 404 = facility has no availability (day-use only, etc.) — skip quietly
+            # 404 = facility has no availability (day-use only, etc.). Record the
+            # remaining months as offering nothing, so it leaves the front of the queue.
             if exc.response.status_code == 404:
                 log.info("No availability for facility=%s (404)", facility_id)
-                # Mark it as checked so day-use-only facilities do not stay at the
-                # front of the stalest-first queue forever.
-                if cg is not None:
-                    cg.availability_fetched_at = datetime.now(timezone.utc)
-                    db.commit()
-                return
+                payloads.update({m: {"campsites": {}} for m in months[i:]})
+                break
             log.warning("Availability fetch failed facility=%s month=%s: %s", facility_id, month, exc)
+            failed.append(month)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Availability fetch failed facility=%s month=%s: %s", facility_id, month, exc)
+            failed.append(month)
 
-        time.sleep(0.5)
+    if payloads:
+        # Replace this facility's raw rows in one transaction.
+        with session_factory() as db:
+            db.query(RawRecAvailability).filter_by(facility_id=facility_id).delete(
+                synchronize_session=False
+            )
+            for month, payload in payloads.items():
+                db.add(RawRecAvailability(facility_id=facility_id, month=month, payload=payload))
+            db.commit()
 
-    # Record when we successfully fetched availability for this campground
-    if cg is not None:
-        cg.availability_fetched_at = datetime.now(timezone.utc)
-        db.commit()
+    return failed
 
 
 def run(
@@ -246,7 +270,7 @@ def run(
         httpx.Client(headers={"apikey": api_key}, timeout=30) as client,
         SessionLocal() as db,
     ):
-        facility_ids = ingest_facilities(client, db, states, limit)
+        facility_ids, _ = ingest_facilities(client, db, states, limit)
         log.info("Ingested %d facilities", len(facility_ids))
 
         for fid in facility_ids:
@@ -257,7 +281,7 @@ def run(
                     log.error("Campsite ingest failed facility=%s: %s", fid, exc)
 
             try:
-                ingest_availability(client, db, fid)
+                ingest_availability(client, fid)
             except Exception as exc:
                 log.error("Availability ingest failed facility=%s: %s", fid, exc)
 
