@@ -6,11 +6,11 @@ GET /campgrounds/{id}/alerts — active alerts for a campground, newest first.
 import logging
 from typing import Annotated
 
-from cachetools import TTLCache
 from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy.orm import Session
 
 from ...storage.models import Campground, CampgroundAlert
+from ..cache import SafeTTLCache
 from ..deps import get_db
 from ..schemas import AlertRow
 
@@ -19,7 +19,7 @@ log = logging.getLogger(__name__)
 router = APIRouter()
 
 # Cache alerts — 10 min TTL (alerts update infrequently)
-_alerts_cache: TTLCache = TTLCache(maxsize=128, ttl=600)
+_alerts_cache = SafeTTLCache(maxsize=128, ttl=600)
 
 
 @router.get("/{campground_id}/alerts", response_model=list[AlertRow])

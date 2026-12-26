@@ -11,6 +11,7 @@ import { getWildlifeIcon, primaryWildlifeGroup } from '../../emblems/wildlifeEmb
 import { getTerrainColor, getTerrainIcon } from '../../emblems/terrainColors.js'
 import { getActivityIcon } from '../../emblems/activityEmblems.js'
 import { safeHttpUrl, safeHttpUrls } from '../../utils/safeUrl.js'
+import { formatDay, nightsBetween, toDay } from './dates.js'
 import styles from './DetailPanelNew.module.css'
 
 const AMENITY_LABELS = [
@@ -66,8 +67,28 @@ function AlertsSummary({ alerts }) {
   )
 }
 
+/** A request that failed, kept apart from "there is nothing to show" */
+function ErrorNotice({ message, onRetry }) {
+  return (
+    <div className={styles.errorNotice} role="alert">
+      <p>{message}</p>
+      <button type="button" className={styles.retryBtn} onClick={onRetry}>
+        Try again
+      </button>
+    </div>
+  )
+}
+
+function Loading() {
+  return <div className={styles.center}><LoadingSpinner size={24} /></div>
+}
+
+function Unknown() {
+  return <p className={styles.unknown}>Unknown</p>
+}
+
 /** Overview Tab Content */
-function OverviewTab({ detail, alerts }) {
+function OverviewTab({ detail, alerts, alertsError, onRetryAlerts }) {
   // Pre-compute icon lists
   const seenAct = new Set()
   const actIcons = (detail.activity_tags ?? [])
@@ -103,7 +124,7 @@ function OverviewTab({ detail, alerts }) {
             ))}
           </div>
         ) : (
-          <p className={styles.processingInline}>Being processed</p>
+          <Unknown />
         )}
       </section>
 
@@ -120,7 +141,7 @@ function OverviewTab({ detail, alerts }) {
             ))}
           </div>
         ) : (
-          <p className={styles.processingInline}>Being processed</p>
+          <Unknown />
         )}
       </section>
 
@@ -134,7 +155,7 @@ function OverviewTab({ detail, alerts }) {
             ))}
           </div>
         ) : (
-          <p className={styles.processingInline}>Being processed</p>
+          <Unknown />
         )}
       </section>
 
@@ -152,11 +173,17 @@ function OverviewTab({ detail, alerts }) {
             )}
           </div>
         ) : (
-          <p className={styles.processingInline}>Being processed</p>
+          <Unknown />
         )}
       </section>
 
       {/* Alerts */}
+      {alertsError && (
+        <section className={styles.section}>
+          <h3 className={styles.sectionTitle}>Alerts</h3>
+          <ErrorNotice message="Could not load alerts." onRetry={onRetryAlerts} />
+        </section>
+      )}
       {alerts?.length > 0 && (
         <section className={styles.section}>
           <h3 className={styles.sectionTitle}>Alerts</h3>
@@ -181,13 +208,21 @@ function OverviewTab({ detail, alerts }) {
 }
 
 /** Weather Tab Content */
-function WeatherTab({ weatherRows, isStale }) {
+function WeatherTab({ weatherRows, loading, error, onRetry, isStale }) {
+  if (error || loading) {
+    return (
+      <div className={styles.tabContent}>
+        {error
+          ? <ErrorNotice message="Could not load the forecast." onRetry={onRetry} />
+          : <Loading />}
+      </div>
+    )
+  }
+
   if (!weatherRows?.length) {
     return (
       <div className={styles.tabContent}>
-        <p className={styles.processingInline}>
-          Weather data is still being processed. Check back soon.
-        </p>
+        <p className={styles.unknown}>Unknown. There is no forecast for this campground.</p>
       </div>
     )
   }
@@ -248,8 +283,23 @@ function WeatherTab({ weatherRows, isStale }) {
   )
 }
 
+function AvailabilityMessage({ title, children }) {
+  return (
+    <div className={styles.tabContent}>
+      <div className={styles.availStatusCard}>
+        <div className={styles.availText}>
+          <strong>{title}</strong>
+          <p>{children}</p>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 /** Availability Tab Content */
-function AvailabilityTab({ availData, availLoading, filters, detail }) {
+function AvailabilityTab({ availability, filters, detail }) {
+  const { data: availData, loading, error, retry } = availability
+
   // No campsite records at all: walk-in, primitive, or not yet ingested
   if (availData?.no_data) {
     return (
@@ -309,67 +359,93 @@ function AvailabilityTab({ availData, availLoading, filters, detail }) {
   // No dates selected
   if (!filters.availStart || !filters.availEnd) {
     return (
-      <div className={styles.tabContent}>
-        <div className={styles.availStatusCard}>
-          <div className={styles.availText}>
-            <strong>Select dates to check availability</strong>
-            <p>Use the filter panel to set your arrival and departure dates</p>
-          </div>
-        </div>
-      </div>
+      <AvailabilityMessage title="Select dates to check availability">
+        Use the filter panel to set your arrival and departure dates
+      </AvailabilityMessage>
     )
   }
 
-  if (availLoading) {
+  const from = toDay(filters.availStart)
+  const to = toDay(filters.availEnd)
+  if (to <= from) {
+    return (
+      <AvailabilityMessage title="Check your dates">
+        Departure must be after arrival.
+      </AvailabilityMessage>
+    )
+  }
+
+  if (error) {
     return (
       <div className={styles.tabContent}>
-        <div className={styles.center}><LoadingSpinner size={24} /></div>
+        <ErrorNotice message="Could not load availability." onRetry={retry} />
       </div>
     )
   }
 
-  const count = availData?.available_site_count ?? 0
-  const sites = availData?.sites ?? []
+  if (loading || !availData) {
+    return <div className={styles.tabContent}><Loading /></div>
+  }
+
+  const nights = nightsBetween(from, to)
+  // Only sites free every night of the stay, whatever the server sends.
+  const sites = availData.sites.filter((site) => nights.every((n) => site.available_dates.includes(n)))
+  const count = sites.length
+  const stay = `${formatDay(from)} to ${formatDay(to)}, ${nights.length} night${nights.length !== 1 ? 's' : ''}`
+
+  // Nights past the last synced date are not known to be booked.
+  const through = availData.synced_through
+  const unknown = count === 0 && (through === null || (through && nights.at(-1) > through))
+
+  let headline = `${count} site${count !== 1 ? 's' : ''} available`
+  if (count === 0) headline = unknown ? 'Availability unknown' : 'No sites available'
 
   return (
     <div className={styles.tabContent}>
       {/* Status summary */}
       <div className={`${styles.availStatusCard} ${count > 0 ? styles.availStatusGood : styles.availStatusNone}`}>
         <div className={styles.availText}>
-          <strong>{count > 0 ? `${count} site${count !== 1 ? 's' : ''} available` : 'No sites available'}</strong>
-          <p>
-            {new Date(filters.availStart).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
-            {' to '}
-            {new Date(filters.availEnd).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
-          </p>
+          <strong>{headline}</strong>
+          <p>{stay}</p>
+          {unknown && (
+            <p>
+              {through
+                ? `Availability data for this campground runs through ${formatDay(through)}.`
+                : 'No availability has been published for this campground.'}
+            </p>
+          )}
         </div>
       </div>
 
       {/* Available sites list */}
-      {count > 0 && sites.length > 0 && (
+      {count > 0 && (
         <div className={styles.sitesList}>
           <h3 className={styles.sectionTitle}>Available sites</h3>
-          {sites.map((site, idx) => (
-            <div key={idx} className={styles.siteCard}>
-              <div className={styles.siteHeader}>
-                <span className={styles.siteName}>{site.site_name}</span>
-                {site.loop_name && <span className={styles.siteLoop}>{site.loop_name}</span>}
-              </div>
-              {site.site_type && <span className={styles.siteType}>{site.site_type}</span>}
-              {site.dates?.length > 0 && (
+          <ul className={styles.sitesList} aria-label="Available sites">
+            {sites.map((site) => (
+              <li key={site.rec_campsite_id} className={styles.siteCard}>
+                <div className={styles.siteHeader}>
+                  <span className={styles.siteName}>{site.name ?? 'Unnamed site'}</span>
+                  <span className={styles.siteLoop}>{site.loop ?? 'Loop unknown'}</span>
+                </div>
+                {site.site_type && <span className={styles.siteType}>{site.site_type}</span>}
                 <div className={styles.siteDates}>
-                  <span className={styles.siteDatesLabel}>Available dates:</span>
+                  <span className={styles.siteDatesLabel}>Free nights</span>
                   <div className={styles.siteDatesList}>
-                    {site.dates.map((d, i) => (
-                      <span key={i} className={styles.siteDateChip}>
-                        {new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
+                    {nights.length <= 7 ? (
+                      nights.map((n) => (
+                        <span key={n} className={styles.siteDateChip}>{formatDay(n)}</span>
+                      ))
+                    ) : (
+                      <span className={styles.siteDateChip}>
+                        Every night, {formatDay(nights[0])} to {formatDay(nights.at(-1))}
                       </span>
-                    ))}
+                    )}
                   </div>
                 </div>
-              )}
-            </div>
-          ))}
+              </li>
+            ))}
+          </ul>
         </div>
       )}
 
@@ -388,95 +464,117 @@ function AvailabilityTab({ availData, availLoading, filters, detail }) {
   )
 }
 
+function PanelContent({ id, filters, onClose }) {
+  const { detail, loading, retry } = useCampgroundDetail(id)
+  const weather = useWeather(id)
+  const alerts = useAlerts(id)
+  const availability = useAvailability(id, filters.availStart, filters.availEnd)
+  const [activeTab, setActiveTab] = useState('overview')
+
+  if (!detail) {
+    return (
+      <div className={styles.center}>
+        {loading
+          ? <LoadingSpinner size={28} />
+          : <ErrorNotice message="Could not load this campground." onRetry={retry} />}
+      </div>
+    )
+  }
+
+  return (
+    <>
+      {/* Sticky top: photo gallery + name bar */}
+      <div className={styles.stickyTop}>
+        <PhotoGallery urls={safeHttpUrls(detail.photo_urls)} />
+        <div className={styles.nameBar}>
+          <div className={styles.nameGroup}>
+            <h2 className={styles.name}>{detail.name}</h2>
+            {detail.state_code && (
+              <span className={styles.state}>{detail.state_code}</span>
+            )}
+          </div>
+          <button
+            className={styles.closeBtn}
+            onClick={onClose}
+            aria-label="Close"
+            type="button"
+          >
+            <CloseIcon size={18} />
+          </button>
+        </div>
+      </div>
+
+      {/* Tabs */}
+      <div className={styles.tabs} role="tablist">
+        <button
+          className={`${styles.tab} ${activeTab === 'overview' ? styles.tabActive : ''}`}
+          onClick={() => setActiveTab('overview')}
+          role="tab"
+          aria-selected={activeTab === 'overview'}
+          type="button"
+        >
+          Overview
+        </button>
+        <button
+          className={`${styles.tab} ${activeTab === 'weather' ? styles.tabActive : ''}`}
+          onClick={() => setActiveTab('weather')}
+          role="tab"
+          aria-selected={activeTab === 'weather'}
+          type="button"
+        >
+          Weather
+        </button>
+        <button
+          className={`${styles.tab} ${activeTab === 'availability' ? styles.tabActive : ''}`}
+          onClick={() => setActiveTab('availability')}
+          role="tab"
+          aria-selected={activeTab === 'availability'}
+          type="button"
+        >
+          Availability
+        </button>
+      </div>
+
+      {/* Tab content */}
+      <div className={styles.body}>
+        {activeTab === 'overview' && (
+          <OverviewTab
+            detail={detail}
+            alerts={alerts.alerts}
+            alertsError={alerts.error}
+            onRetryAlerts={alerts.retry}
+          />
+        )}
+        {activeTab === 'weather' && (
+          <WeatherTab
+            weatherRows={weather.rows}
+            loading={weather.loading}
+            error={weather.error}
+            onRetry={weather.retry}
+            isStale={detail.weather_stale}
+          />
+        )}
+        {activeTab === 'availability' && (
+          <AvailabilityTab availability={availability} filters={filters} detail={detail} />
+        )}
+      </div>
+    </>
+  )
+}
+
 export function DetailPanelNew() {
   const { selectedId, setSelectedId, filters } = useApp()
-  const { detail, loading } = useCampgroundDetail(selectedId)
-  const { rows: weatherRows } = useWeather(selectedId)
-  const { alerts } = useAlerts(selectedId)
-  const { data: availData, loading: availLoading } = useAvailability(
-    selectedId,
-    filters.availStart,
-    filters.availEnd,
-  )
-  const [activeTab, setActiveTab] = useState('overview')
 
   if (!selectedId) return null
 
   return (
     <aside className={styles.panel}>
-      {loading && !detail ? (
-        <div className={styles.center}><LoadingSpinner size={28} /></div>
-      ) : !detail ? (
-        <div className={styles.center}><p>Failed to load.</p></div>
-      ) : (
-        <>
-          {/* Sticky top: photo gallery + name bar */}
-          <div className={styles.stickyTop}>
-            <PhotoGallery urls={safeHttpUrls(detail.photo_urls)} />
-            <div className={styles.nameBar}>
-              <div className={styles.nameGroup}>
-                <h2 className={styles.name}>{detail.name}</h2>
-                {detail.state_code && (
-                  <span className={styles.state}>{detail.state_code}</span>
-                )}
-              </div>
-              <button
-                className={styles.closeBtn}
-                onClick={() => setSelectedId(null)}
-                aria-label="Close"
-                type="button"
-              >
-                <CloseIcon size={18} />
-              </button>
-            </div>
-          </div>
-
-          {/* Tabs */}
-          <div className={styles.tabs} role="tablist">
-            <button
-              className={`${styles.tab} ${activeTab === 'overview' ? styles.tabActive : ''}`}
-              onClick={() => setActiveTab('overview')}
-              role="tab"
-              aria-selected={activeTab === 'overview'}
-              type="button"
-            >
-              Overview
-            </button>
-            <button
-              className={`${styles.tab} ${activeTab === 'weather' ? styles.tabActive : ''}`}
-              onClick={() => setActiveTab('weather')}
-              role="tab"
-              aria-selected={activeTab === 'weather'}
-              type="button"
-            >
-              Weather
-            </button>
-            <button
-              className={`${styles.tab} ${activeTab === 'availability' ? styles.tabActive : ''}`}
-              onClick={() => setActiveTab('availability')}
-              role="tab"
-              aria-selected={activeTab === 'availability'}
-              type="button"
-            >
-              Availability
-            </button>
-          </div>
-
-          {/* Tab content */}
-          <div className={styles.body}>
-            {activeTab === 'overview' && <OverviewTab detail={detail} alerts={alerts} />}
-            {activeTab === 'weather' && <WeatherTab weatherRows={weatherRows} isStale={detail.weather_stale} />}
-            {activeTab === 'availability' && (
-              <AvailabilityTab
-                availData={availData}
-                availLoading={availLoading}
-                filters={filters}
-                detail={detail}
-              />
-            )}
-          </div>
-        </>
-      )}
+      <PanelContent
+        key={selectedId}
+        id={selectedId}
+        filters={filters}
+        onClose={() => setSelectedId(null)}
+      />
     </aside>
   )
 }

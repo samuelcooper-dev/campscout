@@ -5,17 +5,17 @@ GET /campgrounds/{id}/campsites — individual site attributes for a campground.
 """
 from typing import Annotated
 
-from cachetools import TTLCache
 from fastapi import APIRouter, Depends, HTTPException, Response
 
 from ...storage.models import Campground, Campsite
+from ..cache import SafeTTLCache
 from ..deps import get_db
 from ..schemas import CampsiteDetail
 
 router = APIRouter()
 
 # Cache campsite lists — 10 min TTL (campsites rarely change)
-_campsites_cache: TTLCache = TTLCache(maxsize=128, ttl=600)
+_campsites_cache = SafeTTLCache(maxsize=128, ttl=600)
 
 
 @router.get("/{campground_id}/campsites", response_model=list[CampsiteDetail])

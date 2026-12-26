@@ -6,20 +6,21 @@ GET /regions — list all 6 regions with campground counts
 from fastapi import APIRouter, Depends
 from sqlalchemy import text
 from sqlalchemy.orm import Session
-from cachetools import TTLCache
 
+from ..cache import SafeTTLCache
 from ..deps import get_db
 from ..schemas import RegionSchema
 
 router = APIRouter()
 
-_cache: TTLCache = TTLCache(maxsize=1, ttl=3600)  # 1 hour — regions don't change between pipeline runs
+_cache = SafeTTLCache(maxsize=1, ttl=3600)  # 1 hour — regions don't change between pipeline runs
 
 
 @router.get("/regions", response_model=list[RegionSchema])
 def list_regions(db: Session = Depends(get_db)):
-    if "regions" in _cache:
-        return _cache["regions"]
+    cached = _cache.get("regions")
+    if cached is not None:
+        return cached
 
     rows = db.execute(
         text("""

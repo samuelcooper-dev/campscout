@@ -1,18 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useMemo } from 'react'
 import { fetchWeather } from '../api/client.js'
+import { useRequest } from './useRequest.js'
 
 export function useWeather(id) {
-  const [rows, setRows] = useState([])
-  const [loading, setLoading] = useState(false)
-
-  useEffect(() => {
-    if (!id) { setRows([]); return }
-    setLoading(true)
-    fetchWeather(id)
-      .then(setRows)
-      .catch((err) => console.error('fetchWeather failed:', err))
-      .finally(() => setLoading(false))
-  }, [id])
-
-  return { rows, loading }
+  const request = useMemo(() => (id ? () => fetchWeather(id) : null), [id])
+  const { data, ...rest } = useRequest(request)
+  return { rows: data ?? [], ...rest }
 }
