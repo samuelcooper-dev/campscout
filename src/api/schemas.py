@@ -131,6 +131,25 @@ class CampgroundList(BaseModel):
     offset: int
 
 
+class MapItem(BaseModel):
+    id: int
+    name: str
+    lat: float
+    lon: float
+    terrain_tags: list[str]
+    wildlife_tags: list[str]
+
+
+class MapList(BaseModel):
+    items: list[MapItem]
+    total: int
+
+
+class AvailabilityWindow(BaseModel):
+    """Last date with availability data anywhere (null if there is none)."""
+    last_date: date | None = None
+
+
 class SyncStatus(BaseModel):
     """When the daily sync last finished successfully (null if it never has)."""
     last_sync_at: datetime | None = None
@@ -147,7 +166,7 @@ class AvailabilityRow(BaseModel):
 
 
 class CampsiteWindow(BaseModel):
-    """Availability summary for one campsite over the requested window."""
+    """A campsite that is free on every night of the requested stay."""
     rec_campsite_id: str
     name: str | None = None
     loop: str | None = None
@@ -164,6 +183,7 @@ class AvailabilityResponse(BaseModel):
     walk_in_only: bool = False # True when all campsites are walk-to / primitive (site_type contains "walk")
     no_data: bool = False      # True when campground has no campsite records (not ingested / walk-in only)
     syncing: bool = False      # True when campsites exist but availability hasn't been fetched yet
+    synced_through: date | None = None  # last date these sites have data for
     start: date
     end: date
 

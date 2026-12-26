@@ -1,18 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useMemo } from 'react'
 import { fetchCampgroundDetail } from '../api/client.js'
+import { useRequest } from './useRequest.js'
 
 export function useCampgroundDetail(id) {
-  const [detail, setDetail] = useState(null)
-  const [loading, setLoading] = useState(false)
-
-  useEffect(() => {
-    if (!id) { setDetail(null); return }
-    setLoading(true)
-    fetchCampgroundDetail(id)
-      .then(setDetail)
-      .catch((err) => console.error('fetchCampgroundDetail failed:', err))
-      .finally(() => setLoading(false))
-  }, [id])
-
-  return { detail, loading }
+  const request = useMemo(() => (id ? () => fetchCampgroundDetail(id) : null), [id])
+  const { data, ...rest } = useRequest(request)
+  return { detail: data, ...rest }
 }

@@ -1,34 +1,36 @@
 """
-Top-level Prefect orchestrator for CampScout.
+Top-level Prefect orchestrator for CampScout: three scheduled jobs.
 
-Daily sync (Southeast, run twice a day by .github/workflows/daily-sync.yml):
-  - availability for the stalest campgrounds first, stopping at a time budget
-  - NPS alerts, NOAA forecasts (stored grids, de-duplicated)
-  - one transform scoped to the region and to raw rows newer than the last
-    successful run, then a materialized-view refresh
+  availability  twice a day  (.github/workflows/availability-sync.yml)
+      availability for the stalest campgrounds that have campsites, applied as
+      each one is fetched, stopping at a time budget; past rows pruned.
+  conditions    every 6 hours  (.github/workflows/conditions-sync.yml)
+      NPS campgrounds and alerts, NOAA forecasts; alerts and weather transformed.
+  metadata      weekly  (.github/workflows/weekly-metadata.yml)
+      facilities, campsites and NPS data for all six regions, tags, NOAA grids.
 
-Weekly national metadata sync (.github/workflows/weekly-metadata.yml):
-  - facilities, campsites, NPS, NOAA for all six regions, no availability
-
-Each ingest is submitted with return_state=True so one source failing does not
-abort the run; the transform always runs. Every run is recorded in the
-pipeline_runs table, which is what the app's "data as of" label reads. The
-process exits non-zero unless every source succeeded, so the workflow fails and
-opens an issue.
+Each job is recorded in pipeline_runs under its own kind, with per-source counts
+and coverage. A run is "success" with up to 5% of its items failed, "partial"
+above that, and "failed" above 50% or when nothing succeeded. The process exits
+non-zero unless the run is "success", so the workflow fails and opens an issue.
 
 Run standalone:
-    python -m src.flows.pipeline --weather-availability --region southeast
-    python -m src.flows.pipeline --national
+    python -m src.flows.pipeline --job availability --region southeast
+    python -m src.flows.pipeline --job conditions --region southeast
+    python -m src.flows.pipeline --job metadata
 """
 import argparse
 import logging
 import sys
+import time
 from datetime import datetime, timedelta, timezone
+from typing import Callable
 
 from dotenv import load_dotenv
-from prefect import flow, get_run_logger
+from prefect import flow
 
-from ..storage.pipeline_runs import finish_run, last_successful_start, start_run
+from ..storage.pipeline_runs import coverage, finish_run, last_successful_start, start_run
+from .logs import configure_logging
 from .noaa import noaa_flow
 from .nps import nps_flow
 from .rec_gov import rec_gov_flow
@@ -36,161 +38,138 @@ from .transform import transform_flow
 
 load_dotenv()
 
-log = logging.getLogger(__name__)
+# Named explicitly: under `python -m` __name__ is "__main__", outside the "src" logger.
+log = logging.getLogger("src.flows.pipeline")
 
 ALL_REGIONS = ["southeast", "northeast", "great_lakes", "plains", "mountain", "pacific_west"]
-DEFAULT_AVAILABILITY_REGIONS = ["southeast"]
+DEFAULT_REGION = "southeast"
 
 
-def _ingest_status(results: list[tuple[str, object]], logger) -> tuple[str, dict]:
-    """'success' if every ingest flow passed, else 'partial'; plus a per-source map."""
-    per_source = {}
-    for name, state in results:
-        failed = state.is_failed()
-        per_source[name] = "failed" if failed else "ok"
-        if failed:
-            logger.warning(
-                "Ingest flow '%s' failed; transform will still run with the data available", name
+def source_status(ok: int, failed: int) -> str:
+    """success up to 5% failed, partial above, failed above 50% or when nothing succeeded."""
+    total = ok + failed
+    if total == 0:
+        return "success"  # nothing was due
+    if ok == 0 or failed / total > 0.5:
+        return "failed"
+    if failed / total > 0.05:
+        return "partial"
+    return "success"
+
+
+def run_status(sources: dict[str, dict]) -> str:
+    statuses = {s["status"] for s in sources.values()}
+    if statuses <= {"success"}:
+        return "success"
+    return "failed" if statuses == {"failed"} else "partial"
+
+
+class _Run:
+    """Collects per-source counts; a step that raises is one failed source, not the end of the run."""
+
+    def __init__(self, job: str, region: str | None):
+        self.job, self.region = job, region
+        self.sources: dict[str, dict] = {}
+        self.started = time.monotonic()
+        self.run_id = start_run(job, region)
+
+    def step(self, name: str, fn: Callable[[], dict | None]) -> None:
+        """
+        Run one step. It returns {source: {"ok", "failed"}} for an ingest, or None
+        for a transform, which is only recorded when it fails.
+        """
+        try:
+            result = fn()
+        except Exception as exc:  # noqa: BLE001
+            log.exception("Step '%s' failed: %s", name, exc)
+            result = {name: {"ok": 0, "failed": 1}}
+        for source, counts in (result or {}).items():
+            self.sources[source] = {**counts, "status": source_status(counts["ok"], counts["failed"])}
+
+    def finish(self) -> str:
+        status = run_status(self.sources)
+        counts: dict = {"sources": self.sources, "duration_seconds": round(time.monotonic() - self.started)}
+        try:
+            counts["coverage"] = coverage(self.region)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Could not measure coverage: %s", exc)
+        finish_run(self.run_id, status, counts)
+
+        log.info("Run summary: job=%s status=%s duration=%ds", self.job, status, counts["duration_seconds"])
+        for source, c in self.sources.items():
+            log.info(
+                "  %s: %d ok, %d failed, %d not started (%s)",
+                source, c["ok"], c["failed"], c.get("not_started", 0), c["status"],
             )
-        else:
-            logger.info("Ingest flow '%s' completed successfully", name)
-    status = "partial" if any(v == "failed" for v in per_source.values()) else "success"
-    return status, per_source
+        log.info("  coverage: %s", counts.get("coverage", "unavailable"))
+        return status
 
 
-def _since(kind: str, region: str | None, fallback_days: int) -> datetime:
+def _since(job: str, region: str | None, fallback_days: int) -> datetime:
     """
     Raw rows older than this are not read by the transform: the last successful run's
     start, or `fallback_days` ago when there is none. The fallback keeps a first run
     from loading every old raw row (run scripts/cleanup_stale_data.py to remove them).
     """
-    return last_successful_start(kind, region) or datetime.now(timezone.utc) - timedelta(days=fallback_days)
+    return last_successful_start(job, region) or datetime.now(timezone.utc) - timedelta(days=fallback_days)
 
 
-def _refresh_materialized_view(logger) -> bool:
-    try:
-        import sqlalchemy
-
-        from ..storage.database import SessionLocal
-
-        with SessionLocal() as db:
-            db.execute(sqlalchemy.text("REFRESH MATERIALIZED VIEW CONCURRENTLY campground_summary_mv"))
-            db.commit()
-        logger.info("Materialized view refreshed")
-        return True
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("MV refresh failed (non-fatal): %s", exc)
-        return False
+def _transform(run: _Run, steps: list[str], region: str | None = None, since: datetime | None = None) -> None:
+    """Run transform steps one at a time so one failing does not block the rest."""
+    for name in steps:
+        run.step(f"transform_{name}", lambda name=name: transform_flow(steps=[name], region=region, since=since))
 
 
-@flow(name="campscout-daily")
-def pipeline(
-    regions: list[str] = DEFAULT_AVAILABILITY_REGIONS,
-    availability_regions: list[str] = DEFAULT_AVAILABILITY_REGIONS,
-    availability_only: bool = False,
-) -> str:
-    """
-    Daily pipeline for one region (or all, if several are passed):
-      1. Ingest availability (stalest first, time-budgeted), NPS alerts and NOAA weather.
-      2. Run the transform once, scoped to the region and to rows newer than the
-         last successful run (includes pruning past-date rows).
-      3. Refresh the materialized view.
-
-    Returns "success" or "partial". Raises (after recording "failed") on a crash.
-    """
-    logger = get_run_logger()
-    region = regions[0] if len(regions) == 1 else None
-    run_id = start_run("daily", region)
-    since = _since("daily", region, fallback_days=2)
-    logger.info("Daily run region=%s since=%s", region, since)
-
-    try:
-        rec_state = rec_gov_flow(
-            regions=regions,
-            availability_only=availability_only,
-            from_db_region=region if availability_only else None,
-            return_state=True,
-        )
-        nps_state = nps_flow(regions=regions, return_state=True)
-        noaa_state = noaa_flow(region=region, return_state=True)
-        status, per_source = _ingest_status(
-            [("rec-gov", rec_state), ("nps", nps_state), ("noaa", noaa_state)], logger
-        )
-
-        # Always runs, even if some ingest flows failed.
-        transform_flow(region=region, since=since)
-        mv_ok = _refresh_materialized_view(logger)
-    except Exception:
-        finish_run(run_id, "failed")
-        raise
-
-    finish_run(run_id, status, {"sources": per_source, "mv_refreshed": mv_ok})
-    logger.info("Pipeline complete: %s", status)
-    return status
+@flow(name="campscout-availability")
+def availability_job(region: str = DEFAULT_REGION) -> str:
+    run = _Run("availability", region)
+    run.step("availability", lambda: rec_gov_flow(from_db_region=region))
+    _transform(run, ["prune_stale"], region=region)
+    return run.finish()
 
 
-@flow(name="campscout-national-metadata")
-def national_metadata_pipeline() -> str:
-    """
-    Weekly national metadata sync for all 6 regions. Availability is not synced
-    here; the daily Southeast job does that.
-    """
-    logger = get_run_logger()
-    run_id = start_run("weekly", None)
-    since = _since("weekly", None, fallback_days=8)
+@flow(name="campscout-conditions")
+def conditions_job(region: str = DEFAULT_REGION) -> str:
+    since = _since("conditions", region, fallback_days=2)
+    run = _Run("conditions", region)
+    # The alerts transform joins on the NPS campground records, so both are ingested.
+    run.step("nps", lambda: nps_flow(regions=[region]))
+    run.step("noaa", lambda: {"noaa": noaa_flow(region=region)})
+    _transform(run, ["alerts", "weather", "prune_stale"], region=region, since=since)
+    return run.finish()
 
-    try:
-        rec_state = rec_gov_flow(regions=ALL_REGIONS, campsites_only=True, return_state=True)
-        nps_state = nps_flow(regions=ALL_REGIONS, return_state=True)
 
-        # Metadata first, so every campground has its NOAA grid before weather is fetched.
-        transform_flow(
-            steps=["campgrounds", "nps_link", "noaa_bootstrap", "campsites", "alerts", "tags"],
-            since=since,
-        )
-        noaa_state = noaa_flow(return_state=True)
-        transform_flow(steps=["weather", "prune_stale"], since=since)
+@flow(name="campscout-metadata")
+def metadata_job() -> str:
+    since = _since("metadata", None, fallback_days=8)
+    run = _Run("metadata", None)
+    run.step("rec_gov", lambda: rec_gov_flow(regions=ALL_REGIONS, campsites_only=True))
+    run.step("nps", lambda: nps_flow(regions=ALL_REGIONS))
+    # "weather" takes the forecasts noaa_bootstrap stores for new campgrounds.
+    _transform(
+        run,
+        ["campgrounds", "nps_link", "noaa_bootstrap", "campsites", "alerts", "weather", "tags"],
+        since=since,
+    )
+    return run.finish()
 
-        status, per_source = _ingest_status(
-            [("rec-gov", rec_state), ("nps", nps_state), ("noaa", noaa_state)], logger
-        )
-        mv_ok = _refresh_materialized_view(logger)
-    except Exception:
-        finish_run(run_id, "failed")
-        raise
 
-    finish_run(run_id, status, {"sources": per_source, "mv_refreshed": mv_ok})
-    logger.info("National metadata pipeline complete: %s", status)
-    return status
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Run a CampScout pipeline job.")
+    parser.add_argument("--job", required=True, choices=["availability", "conditions", "metadata"])
+    parser.add_argument("--region", choices=ALL_REGIONS, default=DEFAULT_REGION,
+                        help="Region for availability and conditions (metadata always covers all).")
+    args = parser.parse_args(argv)
+    configure_logging()
+
+    if args.job == "metadata":
+        status = metadata_job()
+    elif args.job == "conditions":
+        status = conditions_job(args.region)
+    else:
+        status = availability_job(args.region)
+    return 0 if status == "success" else 1
 
 
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-
-    parser = argparse.ArgumentParser(description="Run the CampScout pipeline.")
-    parser.add_argument(
-        "--weather-availability",
-        action="store_true",
-        help="Run daily weather + availability sync.",
-    )
-    parser.add_argument(
-        "--national",
-        action="store_true",
-        help="Run the weekly national metadata pipeline (all 6 regions, no availability).",
-    )
-    parser.add_argument(
-        "--region",
-        type=str,
-        choices=ALL_REGIONS,
-        help="Run the daily sync for a single region (default: southeast).",
-    )
-    args = parser.parse_args()
-
-    if args.national:
-        result = national_metadata_pipeline()
-    else:
-        region = args.region or "southeast"
-        log.info("Running daily sync for region: %s", region)
-        result = pipeline(regions=[region], availability_regions=[region], availability_only=True)
-
-    sys.exit(0 if result == "success" else 1)
+    sys.exit(main())

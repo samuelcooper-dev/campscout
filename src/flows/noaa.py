@@ -28,7 +28,7 @@ load_dotenv()
 log = logging.getLogger(__name__)
 
 DEFAULT_WORKERS = 6
-MIN_AGE_HOURS = 6
+MIN_AGE_HOURS = 5  # under the 6 hour schedule, so cron jitter does not skip a run
 
 
 @task(name="noaa-load-grids", retries=2, retry_delay_seconds=30)
@@ -111,31 +111,41 @@ def fetch_grids(grids: dict[str, str], workers: int) -> tuple[int, int]:
         )
     for (grid_id, _), exc in result.failed:
         log.warning("NOAA forecast failed grid=%s: %s", grid_id, exc)
+    if result.failed:
+        # The last forecast stays; the app says it may be outdated.
+        with SessionLocal() as db:
+            for (grid_id, _), _exc in result.failed:
+                db.execute(
+                    text("UPDATE campgrounds SET weather_stale = true WHERE noaa_grid_id = :g"),
+                    {"g": grid_id},
+                )
+            db.commit()
     return len(result.succeeded), len(result.failed)
 
 
 @flow(name="noaa-ingest")
-def noaa_flow(region: str | None = None) -> None:
+def noaa_flow(region: str | None = None) -> dict:
     """
     Refresh NOAA forecasts for the campgrounds in `region` (all when None).
 
-    Grids with a forecast newer than 6 hours are skipped. Failures are
-    non-fatal: the campground keeps its last forecast and the transform marks
-    it stale.
+    Grids with a forecast newer than 5 hours are skipped. Failures are
+    non-fatal: the campground keeps its last forecast.
+    Returns {"ok": n, "failed": n} counted in grids.
     """
     grids = load_grids(region)
     if not grids:
         log.warning("No NOAA grids found in DB — NOAA ingest skipped")
-        return
+        return {"ok": 0, "failed": 0}
 
     stale = select_stale_grids(grids, load_last_fetched(), datetime.now(timezone.utc))
     log.info("%d of %d grids need a refresh", len(stale), len(grids))
     if not stale:
-        return
+        return {"ok": 0, "failed": 0}
 
     workers = get_int_env("NOAA_WORKERS", DEFAULT_WORKERS)
     ok, failed = fetch_grids(stale, workers)
     log.info("NOAA grids fetched: %d ok, %d failed", ok, failed)
+    return {"ok": ok, "failed": failed}
 
 
 if __name__ == "__main__":
