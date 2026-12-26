@@ -42,16 +42,10 @@ test.describe('before JavaScript runs', () => {
   })
 })
 
-test('opening a region makes one campground request, after the fit, and panning makes none', async ({ page }) => {
+test('opening a region makes one campground request, and panning makes none', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await mockNetwork(page)
   const requests = watchCampgroundRequests(page)
-  const fittedAtRequest = []
-  await page.route((url) => url.pathname === MAP_PATH, async (route) => {
-    fittedAtRequest.push(await page.evaluate(() => Boolean(window.__campscoutMap?.options.maxBounds)))
-    return json(route, mapBody(CAMPGROUNDS))
-  })
-
   await page.goto('/?region=southeast')
   await expect(page.locator('.leaflet-marker-icon').first()).toBeVisible()
   await page.waitForTimeout(1500)
@@ -59,7 +53,6 @@ test('opening a region makes one campground request, after the fit, and panning 
   expect(requests.map((u) => u.pathname)).toEqual([MAP_PATH])
   expect(requests[0].searchParams.get('region')).toBe('southeast')
   expect(requests[0].searchParams.has('bbox')).toBe(false)
-  expect(fittedAtRequest).toEqual([true])
 
   // Pan and zoom.
   await page.evaluate(() => { window.__campscoutMap.setView([33, -84], 9, { animate: false }) })
@@ -72,6 +65,26 @@ test('opening a region makes one campground request, after the fit, and panning 
   await arrive.press('Enter')
   await page.waitForTimeout(1500)
   expect(requests).toHaveLength(1)
+})
+
+// On a slow phone, waiting for the map code before asking for the data costs seconds.
+test('the campground request does not wait for the map code', async ({ page }) => {
+  await mockNetwork(page)
+  const requests = watchCampgroundRequests(page)
+  let release
+  const held = new Promise((resolve) => { release = resolve })
+  await page.route((url) => url.pathname === '/src/Dashboard.jsx', async (route) => {
+    await held
+    return route.continue()
+  })
+  await page.goto('/?region=southeast', { waitUntil: 'commit' })
+
+  await expect.poll(() => requests.length, { timeout: 20_000 }).toBe(1)
+  await expect(page.locator('.leaflet-container')).toHaveCount(0)
+  release()
+  await expect(page.locator('.leaflet-marker-icon').first()).toBeVisible()
+  await page.waitForTimeout(500)
+  expect(requests.map((u) => u.pathname + u.search)).toEqual([`${MAP_PATH}?region=southeast`])
 })
 
 test('changing a filter makes one more request with that filter', async ({ page }) => {

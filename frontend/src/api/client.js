@@ -45,13 +45,30 @@ export function campgroundMapQuery(region, filters) {
 // Long enough for the server to start from cold, short enough to offer Retry.
 const MAP_TIMEOUT_MS = 90_000
 const mapRequests = new Map()
+const primed = new Map()
+
+// Starts the map request before the map code has loaded. The first caller of
+// fetchCampgroundMap() with the same query gets this request's result.
+export function primeCampgroundMap(query) {
+  const request = fetchCampgroundMap(query)
+  request.catch(() => {}) // reported by the caller that picks it up
+  primed.set(query, request)
+}
 
 // Every matching campground for the map, in one request. Identical requests
 // that are still in flight are shared.
 export function fetchCampgroundMap(query) {
+  const early = primed.get(query)
+  if (early) {
+    // Kept until the current task ends, for StrictMode's second effect run.
+    queueMicrotask(() => primed.delete(query))
+    return early
+  }
   let request = mapRequests.get(query)
   if (!request) {
-    request = get(`/campgrounds/map?${query}`, {}, { signal: AbortSignal.timeout(MAP_TIMEOUT_MS) })
+    // Ahead of the map tiles, which compete for a slow connection.
+    const options = { signal: AbortSignal.timeout(MAP_TIMEOUT_MS), priority: 'high' }
+    request = get(`/campgrounds/map?${query}`, {}, options)
       .then((body) => body.items)
       .finally(() => mapRequests.delete(query))
     mapRequests.set(query, request)
