@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react'
 import { campgroundMapQuery, fetchCampgroundMap } from '../api/client.js'
 
+// One array, so that nothing downstream sees a change while there is no data.
+const NONE = []
+
 /**
  * Every campground in the region that matches the server filters.
  * `loaded` is true once this region has data; `loading` while any request for
@@ -33,7 +36,7 @@ export function useCampgrounds(region, filters) {
   const error = failedKey === key
 
   return {
-    campgrounds: loaded ? result.campgrounds : [],
+    campgrounds: loaded ? result.campgrounds : NONE,
     loaded,
     loading: !error && result.key !== key,
     error,

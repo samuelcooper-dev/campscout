@@ -75,7 +75,7 @@ Clicking a marker opens the detail panel with Overview, Weather and Availability
 
 ### 6. Check Availability
 
-Set arrival and departure dates in the filter panel. Campgrounds with no open sites for those dates drop off the map. In the detail panel, the Availability tab shows how many sites are open and a per-site breakdown with every available date in the window.
+Set arrival and departure dates in the filter panel. Dates do not filter the map. In the detail panel, the Availability tab lists the sites that are free on every night of the stay, with how many there are. The departure day is not a night.
 
 [![Availability tab](docs/screenshots/availability.png)](https://campscout-delta.vercel.app)
 
@@ -139,7 +139,9 @@ PostgreSQL + PostGIS (Neon)
 FastAPI (Render)
   GET /api/regions
   GET /api/status             (last successful availability run, age in hours)
-  GET /api/campgrounds       (filter: region, amenities, tags, bbox, dates)
+  GET /api/campgrounds       (filter: region, amenities, tags, bbox; paged)
+  GET /api/campgrounds/map   (every campground in a region, map fields only)
+  GET /api/campgrounds/availability-window
   GET /api/campgrounds/{id}
   GET /api/campgrounds/{id}/availability
   GET /api/campgrounds/{id}/weather
