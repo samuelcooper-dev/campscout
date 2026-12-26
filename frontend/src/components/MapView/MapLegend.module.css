@@ -115,7 +115,7 @@
   gap: 8px;
 }
 
-.tentUnselected { fill: #5a5a5a; stroke: #e8dfc8; stroke-width: 1.5; }
+.tentUnselected { fill: #c2571a; stroke: #e8dfc8; stroke-width: 1.5; }
 .tentSelected   { fill: #2e6b2e; stroke: #e8dfc8; stroke-width: 1.5; }
 
 .featureCode {

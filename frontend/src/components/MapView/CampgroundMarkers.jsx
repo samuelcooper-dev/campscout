@@ -10,17 +10,17 @@ import { primaryTerrainColor } from '../../emblems/terrainColors.js'
 import styles from './MapView.module.css'
 
 // Campground marker (single SVG, no overflow issues)
-function makeCampgroundSVG(fill, terrainColor, wildlifeIconInner, opacity = 1) {
+function makeCampgroundSVG(fill, terrainColor, wildlifeIconInner) {
   const ring = terrainColor
-    ? `<circle cx="16" cy="18" r="17" fill="none" stroke="${terrainColor}" stroke-width="3.5" opacity="${opacity * 0.88}"/>`
+    ? `<circle cx="16" cy="18" r="17" fill="none" stroke="${terrainColor}" stroke-width="3.5" opacity="0.88"/>`
     : ''
 
   const badge = wildlifeIconInner
-    ? `<circle cx="33" cy="-6" r="9" fill="#2c1f0e" stroke="#c8a870" stroke-width="1.4" opacity="${opacity}"/>
-       <g transform="translate(33,-6) scale(0.58) translate(-12,-12)" fill="#e09050" opacity="${opacity}">${wildlifeIconInner}</g>`
+    ? `<circle cx="33" cy="-6" r="9" fill="#2c1f0e" stroke="#c8a870" stroke-width="1.4"/>
+       <g transform="translate(33,-6) scale(0.58) translate(-12,-12)" fill="#e09050">${wildlifeIconInner}</g>`
     : ''
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-6 -14 44 52" width="44" height="52" opacity="${opacity}">
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-6 -14 44 52" width="44" height="52">
     ${ring}
     <polygon points="16,2 30,28 2,28" fill="${fill}" stroke="#2c1f0e" stroke-width="1.6" stroke-linejoin="round"/>
     <line x1="2" y1="28" x2="30" y2="28" stroke="#2c1f0e" stroke-width="2"/>
@@ -36,11 +36,10 @@ function campgroundIcon(terrainColor, wildlifeGroup, isSelected) {
   const key = `${terrainColor}|${wildlifeGroup}|${isSelected}`
   let icon = icons.get(key)
   if (!icon) {
-    const fill = isSelected ? '#2e6b2e' : '#5a5a5a'
-    const opacity = isSelected ? 1.0 : 0.4 // unselected markers are faded
+    const fill = isSelected ? '#2e6b2e' : '#c2571a'
     const inner = wildlifeGroup ? getWildlifeIconInner(wildlifeGroup) : null
     icon = L.divIcon({
-      html: makeCampgroundSVG(fill, terrainColor, inner, opacity),
+      html: makeCampgroundSVG(fill, terrainColor, inner),
       className: 'campground-marker',
       iconSize: [44, 52],
       iconAnchor: [22, 48],
