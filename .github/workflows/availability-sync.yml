@@ -1,4 +1,4 @@
-name: Daily Weather & Availability Sync
+name: Availability Sync
 
 on:
   schedule:
@@ -8,9 +8,9 @@ on:
     - cron: '0 14 * * *'
   workflow_dispatch:
 
-# Never run two syncs at once, and never cancel one that is mid-write.
+# One availability run at a time, and never cancel one that is mid-write.
 concurrency:
-  group: daily-sync
+  group: availability-sync
   cancel-in-progress: false
 
 permissions:
@@ -18,7 +18,7 @@ permissions:
   issues: write
 
 jobs:
-  sync-southeast:
+  availability-southeast:
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
@@ -32,13 +32,11 @@ jobs:
 
       - run: pip install -r requirements.txt
 
-      - name: Sync southeast weather and availability
-        run: python -m src.flows.pipeline --weather-availability --region southeast
+      - name: Sync southeast availability
+        run: python -m src.flows.pipeline --job availability
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           RECREATION_GOV_API_KEY: ${{ secrets.RECREATION_GOV_API_KEY }}
-          NPS_API_KEY: ${{ secrets.NPS_API_KEY }}
-          NOAA_USER_AGENT: ${{ secrets.NOAA_USER_AGENT }}
           AVAILABILITY_TIME_BUDGET_MIN: '30'
           PREFECT_API_URL: ""
 
@@ -50,5 +48,5 @@ jobs:
         run: |
           gh issue create \
             --repo "${{ github.repository }}" \
-            --title "Daily sync failed" \
-            --body "The daily sync failed or timed out. Run: ${RUN_URL}"
+            --title "Availability sync failed" \
+            --body "The availability sync failed, was partial or timed out. Run: ${RUN_URL}"

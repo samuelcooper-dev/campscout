@@ -1,0 +1,50 @@
+name: Weather & Alerts Sync
+
+on:
+  schedule:
+    # Every 6 hours, offset from the availability and metadata runs.
+    - cron: '30 */6 * * *'
+  workflow_dispatch:
+
+# One conditions run at a time, and never cancel one that is mid-write.
+concurrency:
+  group: conditions-sync
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  conditions-southeast:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - name: Sync southeast weather and alerts
+        run: python -m src.flows.pipeline --job conditions
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          NPS_API_KEY: ${{ secrets.NPS_API_KEY }}
+          NOAA_USER_AGENT: ${{ secrets.NOAA_USER_AGENT }}
+          PREFECT_API_URL: ""
+
+      - name: Open an issue if the sync failed
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh issue create \
+            --repo "${{ github.repository }}" \
+            --title "Weather and alerts sync failed" \
+            --body "The weather and alerts sync failed, was partial or timed out. Run: ${RUN_URL}"
