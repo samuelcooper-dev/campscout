@@ -244,3 +244,29 @@ test('on a phone the filter button does not cover the open detail panel', async 
   await expect(page.getByRole('button', { name: 'Toggle filters' })).toBeVisible()
   await expect(page.getByPlaceholder(PLACEHOLDER)).toBeVisible()
 })
+
+for (const width of [320, 390]) {
+  test(`on a ${width}px phone the bottom controls do not overlap`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 700 })
+    // The longest badge text.
+    await mockNetwork(page, {
+      status: { last_sync_at: new Date(Date.now() - 80 * 3600e3).toISOString(), age_hours: 80, stale: true, stale_after_hours: 36 },
+    })
+    await page.goto('/?region=southeast')
+    await expect(overlay(page)).toHaveCount(0)
+
+    const parts = {
+      filters: page.getByRole('button', { name: 'Toggle filters' }),
+      legend: page.getByRole('button', { name: 'Map legend' }),
+      badge: page.getByRole('status').filter({ hasText: 'Data may be out of date' }),
+      attribution: page.locator('.leaflet-control-attribution'),
+    }
+    // Polled: the offsets follow the attribution's measured height.
+    await expect.poll(async () => {
+      const boxes = []
+      for (const [name, locator] of Object.entries(parts)) boxes.push([name, await locator.boundingBox()])
+      return boxes.flatMap(([a, boxA], i) =>
+        boxes.slice(i + 1).filter(([, boxB]) => rectsOverlap(boxA, boxB)).map(([b]) => `${a} overlaps ${b}`))
+    }).toEqual([])
+  })
+}

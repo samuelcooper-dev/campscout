@@ -36,3 +36,10 @@
     max-width: calc(100% - 20px);
   }
 }
+
+/* On a phone the filter button is in that row too, so stack above it. */
+@media (max-width: 768px) {
+  .badge {
+    bottom: calc(var(--attribution-height, 20px) + 64px);
+  }
+}

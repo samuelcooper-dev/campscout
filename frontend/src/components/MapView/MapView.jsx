@@ -181,19 +181,23 @@ function RegionLock({ bounds, onFitLevel }) {
 
 // Map helpers
 
-// The legend and freshness badge sit above the attribution, which wraps to
-// several lines on a narrow map.
+// The legend, freshness badge and phone filter button sit above the attribution,
+// which wraps to several lines on a narrow map. The height is set on the root
+// element because the filter button is outside the map.
 function AttributionSpace() {
   const map = useMap()
   useEffect(() => {
     const attribution = map.attributionControl?.getContainer()
-    const wrapper = map.getContainer().parentElement
+    const root = document.documentElement
     if (!attribution) return undefined
     const observer = new ResizeObserver(() => {
-      wrapper.style.setProperty('--attribution-height', `${attribution.offsetHeight}px`)
+      root.style.setProperty('--attribution-height', `${attribution.offsetHeight}px`)
     })
     observer.observe(attribution)
-    return () => observer.disconnect()
+    return () => {
+      observer.disconnect()
+      root.style.removeProperty('--attribution-height')
+    }
   }, [map])
   return null
 }

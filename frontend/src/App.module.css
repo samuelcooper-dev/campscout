@@ -190,7 +190,7 @@
   .filterFab {
     display: flex;
     position: fixed;
-    bottom: 24px;
+    bottom: calc(var(--attribution-height, 20px) + 8px); /* clear of the map credits */
     left: 50%;
     transform: translateX(-50%);
     z-index: 500;
