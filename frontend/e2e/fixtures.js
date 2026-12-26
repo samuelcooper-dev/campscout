@@ -57,6 +57,17 @@ function json(route, body) {
   return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
 }
 
+// The GET /api/campgrounds/map body for a list of fixture campgrounds.
+export function mapBody(campgrounds) {
+  const items = campgrounds
+    .filter((c) => c.location)
+    .map(({ id, name, location, terrain_tags, wildlife_tags }) => ({
+      id, name, lat: location.lat, lon: location.lon, terrain_tags, wildlife_tags,
+    }))
+    .sort((a, b) => a.id - b.id)
+  return { items, total: items.length }
+}
+
 // A /api/status body for a sync that finished `hoursAgo` hours ago.
 export function statusFor(hoursAgo) {
   return {
@@ -84,6 +95,8 @@ export async function mockNetwork(page, { status = statusFor(3) } = {}) {
 
     if (pathname === '/api/regions') return json(route, [SOUTHEAST])
     if (pathname === '/api/status') return json(route, status)
+
+    if (pathname === '/api/campgrounds/map') return json(route, mapBody(CAMPGROUNDS))
 
     if (pathname === '/api/campgrounds') {
       return json(route, {

@@ -1,12 +1,10 @@
 import { test, expect } from '@playwright/test'
-import { mockNetwork } from './fixtures.js'
+import { mockNetwork, mapBody } from './fixtures.js'
 
-// The API returns at most 200 campgrounds per request. The map has to keep
-// asking until it has all of them, otherwise a region with more than 200
-// campgrounds silently shows only the first page.
+// The list endpoint returns at most 200 campgrounds per request, so the map uses
+// GET /api/campgrounds/map, which returns a whole region at once.
 
 const TOTAL = 450
-const PAGE_SIZE = 200
 
 function item(id) {
   const col = id % 25
@@ -33,29 +31,22 @@ function item(id) {
   }
 }
 
-test('loads every page of campgrounds, not just the first 200', async ({ page }) => {
+test('shows every campground in a large region from one request', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await mockNetwork(page)
 
-  const offsets = []
+  let requests = 0
   // Registered after mockNetwork, so it takes precedence for this path.
-  await page.route((url) => url.pathname === '/api/campgrounds', (route) => {
-    const params = new URL(route.request().url()).searchParams
-    const offset = Number(params.get('offset') ?? 0)
-    const limit = Number(params.get('limit') ?? PAGE_SIZE)
-    offsets.push(offset)
-    const items = Array.from({ length: Math.max(0, Math.min(limit, TOTAL - offset)) }, (_, i) => item(offset + i))
+  await page.route((url) => url.pathname === '/api/campgrounds/map', (route) => {
+    requests += 1
     return route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify({ items, total: TOTAL, limit, offset }),
+      body: JSON.stringify(mapBody(Array.from({ length: TOTAL }, (_, i) => item(i)))),
     })
   })
 
   await page.goto('/?region=southeast')
-
-  await expect.poll(() => offsets.includes(400), { timeout: 10_000 }).toBe(true)
-  expect([...new Set(offsets)].sort((a, b) => a - b)).toEqual([0, 200, 400])
 
   // Clusters and single markers together account for all 450 campgrounds.
   await expect
@@ -69,4 +60,5 @@ test('loads every page of campgrounds, not just the first 200', async ({ page })
       return n
     }), { timeout: 10_000 })
     .toBe(TOTAL)
+  expect(requests).toBe(1)
 })

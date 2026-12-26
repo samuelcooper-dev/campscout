@@ -4,10 +4,40 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="Search federal campgrounds in the Southeast on a map, with availability, weather and alerts." />
     <title>CampScout</title>
+    <link rel="preconnect" href="https://campscout-api.onrender.com" crossorigin />
+    <!-- Splash shown until React renders. Styles are inline so it needs no other
+         request. Colours match src/styles/global.css. No inline script: the CSP
+         forbids it. -->
+    <style>
+      .splash {
+        position: fixed; inset: 0; display: flex; flex-direction: column;
+        align-items: center; justify-content: center; gap: 16px; padding: 24px;
+        background: #e8dfc8; color: #2c1f0e; text-align: center;
+        font: 16px/1.5 system-ui, -apple-system, 'Segoe UI', sans-serif;
+      }
+      .splash p { margin: 0; }
+      .splash .splash-name { font: 700 24px/1.1 Georgia, serif; color: #2e6b2e; }
+      .splash-spinner {
+        width: 32px; height: 32px; border-radius: 50%;
+        border: 3px solid #b8a882; border-top-color: #2e6b2e;
+        animation: splash-spin 0.7s linear infinite;
+      }
+      @keyframes splash-spin { to { transform: rotate(360deg); } }
+      @media (prefers-reduced-motion: reduce) { .splash-spinner { animation: none; } }
+    </style>
+    <noscript><style>.splash-spinner, .splash-loading { display: none; }</style></noscript>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div class="splash" data-testid="splash">
+        <p class="splash-name">CampScout</p>
+        <div class="splash-spinner" aria-hidden="true"></div>
+        <p class="splash-loading">Loading</p>
+        <noscript><p>CampScout needs JavaScript. Turn it on and reload the page.</p></noscript>
+      </div>
+    </div>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

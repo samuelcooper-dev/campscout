@@ -1,21 +1,13 @@
-import { useEffect, useState } from 'react'
-import { fetchRegions } from '../../api/client.js'
 import { useApp } from '../../context/AppContext.jsx'
+import { useRegions } from '../../context/useRegions.js'
+import { useSlow } from '../../context/useSlow.js'
 import { isRegionEnabled } from '../../config/demo.js'
 import styles from './HomePageNew.module.css'
 
 export function HomePageNew() {
-  const [regions, setRegions] = useState([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState(false)
+  const { regions, loading, error, retry } = useRegions()
+  const slow = useSlow(loading)
   const { setSelectedRegion } = useApp()
-
-  useEffect(() => {
-    fetchRegions()
-      .then(setRegions)
-      .catch(() => setError(true))
-      .finally(() => setLoading(false))
-  }, [])
 
   return (
     <div className={styles.page}>
@@ -25,8 +17,17 @@ export function HomePageNew() {
         <h1 className={styles.title}>Welcome</h1>
         <p className={styles.subtitle}>Select a region to begin</p>
 
-        {loading && <p className={styles.status}>Loading regions.</p>}
-        {error && <p className={styles.status}>Regions could not be loaded. Refresh the page to try again.</p>}
+        {loading && (
+          <p className={styles.status} role="status">
+            {slow ? 'Waking the server. The first visit can take up to a minute.' : 'Loading regions.'}
+          </p>
+        )}
+        {error && (
+          <>
+            <p className={styles.status} role="alert">Regions could not be loaded.</p>
+            <button className={styles.retry} onClick={retry} type="button">Retry</button>
+          </>
+        )}
 
         {!loading && !error && (
           <div className={styles.regionGrid}>

@@ -1,6 +1,6 @@
 const BASE = import.meta.env.VITE_API_BASE_URL ?? ''
 
-async function get(path, params = {}) {
+async function get(path, params = {}, options = undefined) {
   const qs = new URLSearchParams()
   for (const [k, v] of Object.entries(params)) {
     if (v !== null && v !== undefined && v !== false && v !== '') {
@@ -8,13 +8,20 @@ async function get(path, params = {}) {
     }
   }
   const url = `${BASE}/api${path}${qs.toString() ? '?' + qs.toString() : ''}`
-  const res = await fetch(url)
+  const res = await fetch(url, options)
   if (!res.ok) throw new Error(`${res.status} ${res.statusText}: ${url}`)
   return res.json()
 }
 
-export async function fetchRegions() {
-  return get('/regions')
+// Regions rarely change, so the home screen and the map share one request. A
+// failed request is forgotten, so a retry asks again.
+let regionsRequest = null
+export function fetchRegions() {
+  regionsRequest ??= get('/regions').catch((err) => {
+    regionsRequest = null
+    throw err
+  })
+  return regionsRequest
 }
 
 // { last_sync_at, age_hours, stale, stale_after_hours } for the "data as of" label
@@ -22,36 +29,34 @@ export async function fetchStatus() {
   return get('/status')
 }
 
-export async function fetchCampgrounds({
-  bbox,
-  state,
-  region,
-  has_electricity,
-  has_showers,
-  has_toilets,
-  has_drinking_water,
-  pets_allowed,
-  wildlife_tags,
-  terrain_tags,
-  activity_tags,
-  limit = 200,
-  offset = 0,
-} = {}) {
-  return get('/campgrounds', {
-    bbox,
-    state,
-    region,
-    has_electricity: has_electricity || undefined,
-    has_showers: has_showers || undefined,
-    has_toilets: has_toilets || undefined,
-    has_drinking_water: has_drinking_water || undefined,
-    pets_allowed: pets_allowed || undefined,
-    wildlife_tags: wildlife_tags?.length ? wildlife_tags.join(',') : undefined,
-    terrain_tags: terrain_tags?.length ? terrain_tags.join(',') : undefined,
-    activity_tags: activity_tags?.length ? activity_tags.join(',') : undefined,
-    limit,
-    offset,
-  })
+const AMENITY_FILTERS = ['has_electricity', 'has_showers', 'has_toilets', 'has_drinking_water', 'pets_allowed']
+const TAG_FILTERS = ['wildlife_tags', 'terrain_tags', 'activity_tags']
+
+// The query string for GET /api/campgrounds/map. Only the region and the
+// filters the server applies: dates and the map position do not change which
+// campgrounds are shown.
+export function campgroundMapQuery(region, filters) {
+  const qs = new URLSearchParams({ region })
+  for (const key of AMENITY_FILTERS) if (filters[key]) qs.set(key, 'true')
+  for (const key of TAG_FILTERS) if (filters[key]?.length) qs.set(key, filters[key].join(','))
+  return qs.toString()
+}
+
+// Long enough for the server to start from cold, short enough to offer Retry.
+const MAP_TIMEOUT_MS = 90_000
+const mapRequests = new Map()
+
+// Every matching campground for the map, in one request. Identical requests
+// that are still in flight are shared.
+export function fetchCampgroundMap(query) {
+  let request = mapRequests.get(query)
+  if (!request) {
+    request = get(`/campgrounds/map?${query}`, {}, { signal: AbortSignal.timeout(MAP_TIMEOUT_MS) })
+      .then((body) => body.items)
+      .finally(() => mapRequests.delete(query))
+    mapRequests.set(query, request)
+  }
+  return request
 }
 
 export async function fetchCampgroundDetail(id) {

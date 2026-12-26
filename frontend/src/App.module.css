@@ -158,6 +158,13 @@
   position: relative;
 }
 
+/* Holds the filter panel's width while its code loads, so the map is fitted once. */
+.filterPlaceholder {
+  width: var(--panel-width);
+  min-width: var(--panel-width);
+  background: var(--color-panel);
+}
+
 /* Mobile filter FAB */
 
 .filterFab {
@@ -167,6 +174,10 @@
 /* Mobile breakpoint */
 
 @media (max-width: 768px) {
+  .filterPlaceholder {
+    display: none;
+  }
+
   .topBar {
     gap: 8px;
     padding: 0 10px;

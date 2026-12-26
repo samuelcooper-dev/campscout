@@ -31,10 +31,11 @@ async function setup(page, interpret) {
   const campgroundQueries = []
   page.on('request', (req) => {
     const url = new URL(req.url())
-    if (url.pathname === '/api/campgrounds') campgroundQueries.push(url.searchParams)
+    if (url.pathname === '/api/campgrounds/map') campgroundQueries.push(url.searchParams)
   })
   await page.goto('/?region=southeast')
   await expect(page.getByPlaceholder(PLACEHOLDER)).toBeVisible()
+  await expect(page.getByTestId('map-overlay')).toHaveCount(0)
   return { interpretRequests, campgroundQueries }
 }
 

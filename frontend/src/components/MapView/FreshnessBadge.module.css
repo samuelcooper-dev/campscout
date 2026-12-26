@@ -1,6 +1,6 @@
 .badge {
   position: absolute;
-  bottom: 28px;
+  bottom: calc(var(--attribution-height, 20px) + 8px);
   right: 10px;
   z-index: 1000;
   display: flex;
@@ -28,3 +28,11 @@
 .fresh .dot  { background: #2e6b2e; }
 .aging .dot  { background: #c78f2b; }
 .stale .dot  { background: #c0392b; }
+
+/* On a narrow map (phone, or the detail panel open) stack above the legend. */
+@container (max-width: 560px) {
+  .badge {
+    bottom: calc(var(--attribution-height, 20px) + 46px);
+    max-width: calc(100% - 20px);
+  }
+}

@@ -3,6 +3,8 @@
   min-width: 0;
   min-height: 0;
   position: relative;
+  container-type: inline-size;
+  --attribution-height: 20px; /* kept up to date by MapView */
 }
 
 .map {
