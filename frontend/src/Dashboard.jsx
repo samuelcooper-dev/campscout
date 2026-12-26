@@ -14,8 +14,20 @@ import styles from './App.module.css'
 const FilterPanel = lazy(() =>
   import('./components/FilterPanel/FilterPanelNew.jsx').then((m) => ({ default: m.FilterPanelNew }))
 )
-const loadDetailPanel = () => import('./components/DetailPanel/DetailPanelNew.jsx')
-const DetailPanel = lazy(() => loadDetailPanel().then((m) => ({ default: m.DetailPanelNew })))
+// Not lazy(): React holds back a lazy component's first appearance for a
+// moment even when its code has already arrived, which delays the first click.
+function useDetailPanel(wanted, selectedId) {
+  const [Panel, setPanel] = useState(null)
+
+  useEffect(() => {
+    if (!wanted || Panel) return
+    import('./components/DetailPanel/DetailPanelNew.jsx')
+      .then((m) => setPanel(() => m.DetailPanelNew))
+      .catch((err) => console.error('Detail panel failed to load:', err))
+  }, [wanted, selectedId, Panel]) // selectedId: a later click tries again
+
+  return Panel
+}
 
 function RegionSwitcher({ allRegions }) {
   const { selectedRegion, setSelectedRegion } = useApp()
@@ -93,14 +105,8 @@ export default function Dashboard({ allRegions }) {
   const syncStatus = useSyncStatus()
   const regionName = allRegions.find((r) => r.id === selectedRegion)?.name
 
-  // Once opened, the detail panel stays mounted, as before it was lazy.
-  const [detailWanted, setDetailWanted] = useState(false)
-  if (selectedId && !detailWanted) setDetailWanted(true)
-
-  // Fetch its code once the map has data, so the first click does not wait.
-  useEffect(() => {
-    if (loaded) loadDetailPanel().catch(() => {})
-  }, [loaded])
+  // Fetched once the map has data, so the first click does not wait.
+  const DetailPanel = useDetailPanel(loaded || Boolean(selectedId), selectedId)
 
   // Close filter sheet when a campground is selected on mobile
   const prevSelectedId = useRef(null)
@@ -139,11 +145,7 @@ export default function Dashboard({ allRegions }) {
           />
         </ErrorBoundary>
         <ErrorBoundary fallbackMessage="Unable to load campground details.">
-          {detailWanted && (
-            <Suspense fallback={null}>
-              <DetailPanel />
-            </Suspense>
-          )}
+          {DetailPanel && <DetailPanel />}
         </ErrorBoundary>
       </div>
 
