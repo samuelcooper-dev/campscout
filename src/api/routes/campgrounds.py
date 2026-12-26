@@ -8,17 +8,18 @@ GET /campgrounds/{id}  — single campground detail
 """
 import logging
 import math
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from sqlalchemy import cast, func
+from geoalchemy2 import Geography
+from sqlalchemy import cast, func, text
 from sqlalchemy.dialects.postgresql import ARRAY as PgARRAY
 from sqlalchemy.orm import Session
 from sqlalchemy.types import String
 
 from ...models.amenity_flags import AmenityFlag
-from ...storage.models import AvailabilitySnapshot, Campground
+from ...storage.models import AvailabilitySnapshot, Campground, Campsite
 from ..cache import SafeTTLCache
 from ..deps import get_db
 from ..schemas import (
@@ -31,6 +32,9 @@ from ..schemas import (
 )
 
 log = logging.getLogger(__name__)
+
+METERS_PER_MILE = 1609.344
+MAX_RANGE_DAYS = 366
 
 router = APIRouter()
 
@@ -86,6 +90,49 @@ def _apply_filters(query, has_electricity, has_showers, has_toilets, has_drinkin
     return query
 
 
+def _apply_proximity(query, place_ids, kind, lat, lon, radius_miles):
+    """Keep campgrounds within radius_miles of a named area or a point."""
+    meters = radius_miles * METERS_PER_MILE
+    here = cast(Campground.location, Geography)
+    if place_ids or kind:
+        areas = (
+            text(
+                "EXISTS (SELECT 1 FROM places p WHERE "
+                + ("p.id = ANY(:ids)" if place_ids else "p.kind = :kind")
+                + " AND ST_DWithin(p.geom::geography, campgrounds.location::geography, :meters))"
+            )
+        )
+        params = {"meters": meters}
+        if place_ids:
+            params["ids"] = [int(i) for i in place_ids.split(",")]
+        else:
+            params["kind"] = kind
+        query = query.filter(areas.bindparams(**params))
+    if lat is not None and lon is not None:
+        point = cast(func.ST_SetSRID(func.ST_MakePoint(lon, lat), 4326), Geography)
+        query = query.filter(func.ST_DWithin(here, point, meters))
+    return query
+
+
+def _apply_dates(db, query, start: date, end: date):
+    """Keep campgrounds with at least one site free on every night of the stay."""
+    nights = (end - start).days
+    if not 0 < nights <= MAX_RANGE_DAYS:
+        raise HTTPException(status_code=400, detail=f"Dates must cover 1 to {MAX_RANGE_DAYS} nights")
+    free_sites = (
+        db.query(AvailabilitySnapshot.campsite_id)
+        .filter(
+            AvailabilitySnapshot.date >= start,
+            AvailabilitySnapshot.date < end,
+            AvailabilitySnapshot.status == "Available",
+        )
+        .group_by(AvailabilitySnapshot.campsite_id)
+        .having(func.count() == nights)
+    )
+    open_campgrounds = db.query(Campsite.campground_id).filter(Campsite.id.in_(free_sites))
+    return query.filter(Campground.id.in_(open_campgrounds))
+
+
 @router.get("", response_model=CampgroundList)
 def list_campgrounds(
     response: Response,
@@ -103,8 +150,16 @@ def list_campgrounds(
     activity_tags: Annotated[str | None, Query(max_length=300, description="Comma-separated activity tags; campground must contain ALL")] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
+    near_place_ids: Annotated[str | None, Query(max_length=200, pattern=r"^\d+(,\d+)*$")] = None,
+    near_kind: Annotated[str | None, Query(max_length=32)] = None,
+    near_lat: Annotated[float | None, Query(ge=-90, le=90)] = None,
+    near_lon: Annotated[float | None, Query(ge=-180, le=180)] = None,
+    radius_miles: Annotated[float, Query(gt=0, le=200)] = 25,
+    avail_start: date | None = None,
+    avail_end: date | None = None,
 ) -> CampgroundList:
-    cache_key = (bbox, state, region, has_electricity, has_showers, has_toilets,
+    near = (near_place_ids, near_kind, near_lat, near_lon, radius_miles, avail_start, avail_end)
+    cache_key = (*near, bbox, state, region, has_electricity, has_showers, has_toilets,
                  has_drinking_water, pets_allowed, wildlife_tags, terrain_tags,
                  activity_tags, limit, offset)
 
@@ -146,6 +201,10 @@ def list_campgrounds(
         query, has_electricity, has_showers, has_toilets, has_drinking_water,
         pets_allowed, wildlife_tags, terrain_tags, activity_tags,
     )
+
+    query = _apply_proximity(query, near_place_ids, near_kind, near_lat, near_lon, radius_miles)
+    if avail_start and avail_end:
+        query = _apply_dates(db, query, avail_start, avail_end)
 
     total = query.count()
     # A fixed order, so pages do not skip or repeat rows.
