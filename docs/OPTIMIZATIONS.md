@@ -126,17 +126,6 @@ These were already in place:
    - Default limit: 50, max: 200
    - Prevents unbounded queries
 
-## 5. Keep-Alive Optimization
-
-**File:** `.github/workflows/keep-alive.yml`
-
-Reduced GitHub Actions keep-alive frequency:
-- **Before:** Every 14 minutes (103x/day)
-- **After:** Every hour (24x/day)
-- **Reduction:** 85% fewer keep-alive requests
-
-Combined with /health endpoint optimization (no DB queries), this virtually eliminates keep-alive database load.
-
 ## Expected Cost Savings
 
 ### On Neon Launch Tier (~$15/mo typical):
