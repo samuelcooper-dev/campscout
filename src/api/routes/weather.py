@@ -7,11 +7,11 @@ import logging
 from datetime import date, timedelta
 from typing import Annotated
 
-from cachetools import TTLCache
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy.orm import Session
 
 from ...storage.models import Campground, WeatherForecast
+from ..cache import SafeTTLCache
 from ..deps import get_db
 from ..schemas import WeatherRow
 
@@ -20,7 +20,7 @@ log = logging.getLogger(__name__)
 router = APIRouter()
 
 # Cache weather forecasts — 15 min TTL (weather updates every 6-12 hours)
-_weather_cache: TTLCache = TTLCache(maxsize=256, ttl=900)
+_weather_cache = SafeTTLCache(maxsize=256, ttl=900)
 
 
 @router.get("/{campground_id}/weather", response_model=list[WeatherRow])
