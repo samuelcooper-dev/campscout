@@ -1,22 +1,22 @@
 """
 Availability endpoint.
 
-GET /campgrounds/{id}/availability — grouped availability by campsite over a date range.
+GET /campgrounds/{id}/availability — campsites free on every night of a stay.
 
 Returns AvailabilityResponse with per-campsite windows so the frontend can show
 which specific sites are open and link directly to Recreation.gov.
 """
 import logging
 from collections import defaultdict
-from datetime import date
+from datetime import date, timedelta
 from typing import Annotated
 
-from cachetools import TTLCache
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from ...storage.models import AvailabilitySnapshot, Campground, Campsite
+from ..cache import SafeTTLCache
 from ..deps import get_db
 from ..schemas import AvailabilityResponse, CampsiteWindow
 
@@ -25,7 +25,7 @@ log = logging.getLogger(__name__)
 router = APIRouter()
 
 # Cache availability queries — 5 min TTL since availability updates hourly
-_availability_cache: TTLCache = TTLCache(maxsize=128, ttl=300)
+_availability_cache = SafeTTLCache(maxsize=128, ttl=300)
 
 MAX_RANGE_DAYS = 366
 
@@ -35,11 +35,11 @@ def get_availability(
     campground_id: int,
     response: Response,
     db: Annotated[Session, Depends(get_db)],
-    start: Annotated[date, Query(description="Start date (inclusive), ISO format YYYY-MM-DD")],
-    end: Annotated[date, Query(description="End date (inclusive), ISO format YYYY-MM-DD")],
+    start: Annotated[date, Query(description="Arrival date, ISO format YYYY-MM-DD")],
+    end: Annotated[date, Query(description="Departure date (not a night of the stay), YYYY-MM-DD")],
 ) -> AvailabilityResponse:
-    if end < start:
-        raise HTTPException(status_code=400, detail="end must be on or after start")
+    if end <= start:
+        raise HTTPException(status_code=400, detail="end must be after start")
     if (end - start).days > MAX_RANGE_DAYS:
         raise HTTPException(status_code=400, detail=f"Date range cannot exceed {MAX_RANGE_DAYS} days")
 
@@ -70,71 +70,47 @@ def get_availability(
         return AvailabilityResponse(sites=[], available_site_count=0, syncing=True, start=start, end=end)
 
     campsite_ids = [c.id for c in campsites]
-    # Build campsite map with only the fields we fetched
-    campsite_map = {
-        c.id: {
-            "id": c.id,
-            "rec_campsite_id": c.rec_campsite_id,
-            "name": c.name,
-            "loop": c.loop,
-            "site_type": c.site_type,
-            "reserve_type": c.reserve_type,
-        }
-        for c in campsites
-    }
 
-    # Latest snapshot per (campsite_id, date) — availability table is append-only
-    subq = (
-        db.query(
-            AvailabilitySnapshot.campsite_id,
-            AvailabilitySnapshot.date,
-            func.max(AvailabilitySnapshot.fetched_at).label("latest"),
-        )
+    # Nights of the stay run from arrival up to, not including, departure.
+    # (campsite_id, date) is unique, so there is one status per site and night.
+    rows = (
+        db.query(AvailabilitySnapshot.campsite_id, AvailabilitySnapshot.date)
         .filter(
             AvailabilitySnapshot.campsite_id.in_(campsite_ids),
             AvailabilitySnapshot.date >= start,
-            AvailabilitySnapshot.date <= end,
-        )
-        .group_by(AvailabilitySnapshot.campsite_id, AvailabilitySnapshot.date)
-        .subquery()
-    )
-
-    rows = (
-        db.query(AvailabilitySnapshot)
-        .join(
-            subq,
-            (AvailabilitySnapshot.campsite_id == subq.c.campsite_id)
-            & (AvailabilitySnapshot.date == subq.c.date)
-            & (AvailabilitySnapshot.fetched_at == subq.c.latest),
+            AvailabilitySnapshot.date < end,
+            AvailabilitySnapshot.status == "Available",
         )
         .all()
     )
+    free_nights: dict[int, list[date]] = defaultdict(list)
+    for campsite_id, night in rows:
+        free_nights[campsite_id].append(night)
 
-    # Group snapshots by campsite_id
-    by_site: dict[int, list] = defaultdict(list)
-    for row in rows:
-        by_site[row.campsite_id].append(row)
-
-    windows: list[CampsiteWindow] = []
-    for site_id, snapshots in by_site.items():
-        campsite = campsite_map[site_id]
-        avail_dates = sorted(s.date for s in snapshots if s.status == "Available")
-        windows.append(
-            CampsiteWindow(
-                rec_campsite_id=campsite["rec_campsite_id"],
-                name=campsite["name"],
-                loop=campsite["loop"],
-                site_type=campsite["site_type"],
-                reserve_type=campsite["reserve_type"],
-                available_dates=avail_dates,
-                total_dates=len(snapshots),
-            )
+    nights = [start + timedelta(days=n) for n in range((end - start).days)]
+    windows = [
+        CampsiteWindow(
+            rec_campsite_id=c.rec_campsite_id,
+            name=c.name,
+            loop=c.loop,
+            site_type=c.site_type,
+            reserve_type=c.reserve_type,
+            available_dates=nights,
+            total_dates=len(nights),
         )
+        for c in campsites
+        if len(free_nights.get(c.id, ())) == len(nights)
+    ]
+    windows.sort(key=lambda w: (w.loop or "", w.name or ""))
 
-    # Sites with availability first, then alphabetically by name
-    windows.sort(key=lambda w: (-len(w.available_dates), w.name or ""))
+    # Last date any of these sites has data for. Nights after it are unknown,
+    # not booked.
+    synced_through = (
+        db.query(func.max(AvailabilitySnapshot.date))
+        .filter(AvailabilitySnapshot.campsite_id.in_(campsite_ids))
+        .scalar()
+    )
 
-    available_site_count = sum(1 for w in windows if w.available_dates)
     fcfs_only = bool(campsites) and all(c.reserve_type == "first_come" for c in campsites)
     walk_in_only = bool(campsites) and all(
         "walk" in (c.site_type or "").lower() for c in campsites
@@ -142,9 +118,10 @@ def get_availability(
 
     result = AvailabilityResponse(
         sites=windows,
-        available_site_count=available_site_count,
+        available_site_count=len(windows),
         fcfs_only=fcfs_only,
         walk_in_only=walk_in_only,
+        synced_through=synced_through,
         start=start,
         end=end,
     )
