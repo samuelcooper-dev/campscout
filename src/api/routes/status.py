@@ -1,10 +1,11 @@
 """
 Sync status endpoint.
 
-GET /status — when the daily sync last finished, for the "data as of" label.
+GET /status — when the availability job last finished, for the "data as of" label.
 
-The time comes from the pipeline_runs table, which the daily sync writes at the
-start and end of every run. It does not look at campground rows: those are
+The time comes from the pipeline_runs table, which every job writes at the start
+and end of a run. Only the availability job counts ("daily" rows are from before
+the jobs were split). It does not look at campground rows: those are
 touched by the metadata sync even when no availability was refreshed.
 """
 from datetime import datetime, timezone
@@ -21,6 +22,9 @@ from ..deps import get_db
 from ..schemas import SyncStatus
 
 router = APIRouter()
+
+# Run kinds that refresh availability.
+AVAILABILITY_KINDS = ("availability", "daily")
 
 # Older than this and the app tells the user the data may be out of date.
 STALE_AFTER_HOURS = 36
@@ -47,7 +51,7 @@ def get_status(response: Response, db: Annotated[Session, Depends(get_db)]) -> S
     try:
         last = db.execute(
             select(func.max(PipelineRun.finished_at)).where(
-                PipelineRun.kind == "daily", PipelineRun.status.in_(OK_STATUSES)
+                PipelineRun.kind.in_(AVAILABILITY_KINDS), PipelineRun.status.in_(OK_STATUSES)
             )
         ).scalar()
     except DBAPIError:

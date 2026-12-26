@@ -1,8 +1,8 @@
 """Helpers for the pipeline_runs table."""
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import select
+from sqlalchemy import DateTime, bindparam, select, text
 
 from .database import SessionLocal, engine
 from .models import PipelineRun
@@ -58,3 +58,34 @@ def last_successful_start(kind: str, region: str | None) -> datetime | None:
     except Exception as exc:  # noqa: BLE001
         log.warning("Could not read last successful run: %s", exc)
         return None
+
+
+def coverage(region: str | None = None) -> dict:
+    """
+    How much of the region (all regions when None) has data: campsites, availability
+    and weather fetched in the last 24 hours, and past rows that should have been pruned.
+    """
+    where = "WHERE c.region_id = :region" if region else ""
+    query = text(
+        "SELECT count(*), "
+        "  sum(CASE WHEN has_sites THEN 1 ELSE 0 END), "
+        "  sum(CASE WHEN has_sites AND availability_fetched_at >= :cutoff THEN 1 ELSE 0 END), "
+        "  sum(CASE WHEN weather_fetched_at >= :cutoff THEN 1 ELSE 0 END) "
+        "FROM (SELECT c.availability_fetched_at, c.weather_fetched_at, "
+        "        EXISTS (SELECT 1 FROM campsites s WHERE s.campground_id = c.id) AS has_sites "
+        f"      FROM campgrounds c {where}) t"
+    ).bindparams(bindparam("cutoff", type_=DateTime(timezone=True)))
+    params = {"cutoff": datetime.now(timezone.utc) - timedelta(hours=24)}
+    if region:
+        params["region"] = region
+
+    with SessionLocal() as db:
+        total, with_sites, availability, weather = db.execute(query, params).one()
+        past = db.execute(text("SELECT count(*) FROM availability_snapshots WHERE date < CURRENT_DATE")).scalar()
+    return {
+        "campgrounds": total,
+        "campgrounds_with_campsites": with_sites or 0,
+        "availability_fetched_24h": availability or 0,
+        "weather_fetched_24h": weather or 0,
+        "availability_past_rows": past,
+    }
