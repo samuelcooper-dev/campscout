@@ -1,8 +1,8 @@
 .wrapper {
   position: absolute;
-  bottom: 28px;
+  bottom: calc(var(--attribution-height, 20px) + 8px);
   left: 10px;
-  z-index: 1000;
+  z-index: 1001; /* the open panel sits above the freshness badge */
 }
 
 .toggle {
@@ -30,6 +30,9 @@
   bottom: 38px;
   left: 0;
   width: 240px;
+  max-width: calc(100cqw - 20px);
+  max-height: 50vh;
+  overflow-y: auto;
   background: #2c1f0e;
   color: #e8dfc8;
   border-radius: 8px;
@@ -112,7 +115,7 @@
   gap: 8px;
 }
 
-.tentUnselected { fill: #5a5a5a; stroke: #e8dfc8; stroke-width: 1.5; }
+.tentUnselected { fill: #c2571a; stroke: #e8dfc8; stroke-width: 1.5; }
 .tentSelected   { fill: #2e6b2e; stroke: #e8dfc8; stroke-width: 1.5; }
 
 .featureCode {

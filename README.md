@@ -70,6 +70,20 @@ Search covers the Southeast only. A place outside it is refused rather than igno
 
 Forest and park outlines are loaded once with `python scripts/load_places.py`.
 
+The model can only return amenities and tag names that exist in `src/transform/keywords.json`; anything else is dropped on the server. Method, eval results and known failures are in [docs/NL_SEARCH.md](docs/NL_SEARCH.md).
+
+### 5. View Campground Details
+
+Clicking a marker opens the detail panel with Overview, Weather and Availability tabs. Overview has the photo gallery, activities, landscape, wildlife emblems, amenity chips, NPS alerts and the description. Weather shows the 7-day forecast. First-come-first-serve campgrounds show a walk-in badge instead of a date picker — no misleading "no availability" messaging for sites that don't use the reservation system.
+
+[![Detail panel with photos and tags](docs/screenshots/detail-panel.png)](https://campscout-delta.vercel.app)
+
+### 6. Check Availability
+
+Set arrival and departure dates in the filter panel. Dates do not filter the map, except for the results of a plain-language search. In the detail panel, the Availability tab lists the sites that are free on every night of the stay, with how many there are. The departure day is not a night.
+
+[![Availability tab](docs/screenshots/availability.png)](https://campscout-delta.vercel.app)
+
 ---
 
 ## Stack
@@ -130,7 +144,9 @@ PostgreSQL + PostGIS (Neon)
 FastAPI (Render)
   GET /api/regions
   GET /api/status             (last successful availability run, age in hours)
-  GET /api/campgrounds       (filter: region, amenities, tags, bbox, dates)
+  GET /api/campgrounds       (filter: region, amenities, tags, bbox; paged)
+  GET /api/campgrounds/map   (every campground in a region, map fields only)
+  GET /api/campgrounds/availability-window
   GET /api/campgrounds/{id}
   GET /api/campgrounds/{id}/availability
   GET /api/campgrounds/{id}/weather

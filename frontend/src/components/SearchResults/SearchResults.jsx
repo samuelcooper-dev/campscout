@@ -1,33 +1,26 @@
 import { useEffect, useState } from 'react'
-import { fetchCampgrounds } from '../../api/client.js'
+import { campgroundMapQuery, fetchCampgroundMap } from '../../api/client.js'
 import { useApp } from '../../context/AppContext.jsx'
-import { conditionsFor, queryFor } from '../../search/params.js'
+import { conditionsFor } from '../../search/params.js'
 import styles from './SearchResults.module.css'
 
 // What removing each condition would return, for a search that found nothing.
 function Relax({ filters, region }) {
-  const { applySearch, setFilter, clearSearch } = useApp()
+  const { removeCondition, clearSearch } = useApp()
   const [options, setOptions] = useState(null)
 
   useEffect(() => {
     let stale = false
     Promise.all(
       conditionsFor(filters).map(async (c) => {
-        const page = await fetchCampgrounds({ region, ...queryFor(c.without), limit: 1 })
-        return { ...c, total: page.total }
+        const found = await fetchCampgroundMap(campgroundMapQuery(region, c.without))
+        return { ...c, total: found.length }
       })
     )
       .then((all) => { if (!stale) setOptions(all.filter((o) => o.total > 0)) })
       .catch(() => { if (!stale) setOptions([]) })
     return () => { stale = true }
   }, [filters, region])
-
-  function drop({ id, without }) {
-    if (id === 'place') return applySearch({}, null)
-    if (id === 'dates') { setFilter('availStart', null); return setFilter('availEnd', null) }
-    const [field] = id.split(':')
-    setFilter(field, without[field])
-  }
 
   if (!options) return <p className={styles.text}>Checking which condition to drop</p>
   if (!options.length) {
@@ -39,17 +32,17 @@ function Relax({ filters, region }) {
     )
   }
   return options.map((o) => (
-    <button key={o.id} type="button" className={styles.option} onClick={() => drop(o)}>
+    <button key={o.id} type="button" className={styles.option} onClick={() => removeCondition(o.id)}>
       Remove {o.label} ({o.total} found)
     </button>
   ))
 }
 
-export function SearchResults({ campgrounds, loadedFor, failed, region }) {
+export function SearchResults({ campgrounds, loading, failed, region }) {
   const { filters, selectedId, setSelectedId, clearSearch } = useApp()
   if (!filters.search) return null
 
-  const ready = loadedFor === filters
+  const ready = !loading
   const conditions = conditionsFor(filters)
   const count = campgrounds.length
 

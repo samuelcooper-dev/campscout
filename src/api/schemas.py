@@ -138,6 +138,7 @@ class MapItem(BaseModel):
     lon: float
     terrain_tags: list[str]
     wildlife_tags: list[str]
+    state_code: str | None = None
 
 
 class MapList(BaseModel):

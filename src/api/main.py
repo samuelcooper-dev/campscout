@@ -12,6 +12,7 @@ import os
 from dotenv import load_dotenv
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 
 from .routes import alerts, availability, campgrounds, campsites, regions, search, status, weather
@@ -40,6 +41,11 @@ app = FastAPI(
     version="0.1.0",
     description="Federal campsite availability, weather, and alerts for SE US.",
 )
+
+
+# Render's proxy already compresses; this covers running the API anywhere else.
+# Added first, so it is innermost and still sees each response's full size.
+app.add_middleware(GZipMiddleware, minimum_size=1024)
 
 
 @app.middleware("http")

@@ -40,6 +40,22 @@
   color: var(--color-text-muted);
 }
 
+.retry {
+  margin-top: var(--space-md);
+  min-height: 44px;
+  padding: var(--space-sm) var(--space-lg);
+  background: var(--color-primary);
+  color: #fff;
+  font-weight: 600;
+  border: none;
+  border-radius: var(--radius-md);
+}
+
+.retry:focus-visible {
+  outline: 3px solid var(--color-info);
+  outline-offset: 2px;
+}
+
 .regionGrid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

@@ -236,12 +236,21 @@ def map_campgrounds(
     wildlife_tags: Annotated[str | None, Query(max_length=300)] = None,
     terrain_tags: Annotated[str | None, Query(max_length=300)] = None,
     activity_tags: Annotated[str | None, Query(max_length=300)] = None,
+    state: Annotated[str | None, Query(max_length=2)] = None,
+    near_place_ids: Annotated[str | None, Query(max_length=200, pattern=r"^\d+(,\d+)*$")] = None,
+    near_kind: Annotated[str | None, Query(max_length=32)] = None,
+    near_lat: Annotated[float | None, Query(ge=-90, le=90)] = None,
+    near_lon: Annotated[float | None, Query(ge=-180, le=180)] = None,
+    radius_miles: Annotated[float, Query(gt=0, le=200)] = 25,
+    avail_start: date | None = None,
+    avail_end: date | None = None,
 ) -> MapList:
+    search = (state, near_place_ids, near_kind, near_lat, near_lon, radius_miles, avail_start, avail_end)
     filters = (has_electricity, has_showers, has_toilets, has_drinking_water,
                pets_allowed, wildlife_tags, terrain_tags, activity_tags)
     response.headers["Cache-Control"] = "public, max-age=300, stale-while-revalidate=60"
 
-    cached = _map_cache.get((region, *filters))
+    cached = _map_cache.get((region, *filters, *search))
     if cached is not None:
         response.headers["X-Cache"] = "HIT"
         return cached
@@ -253,18 +262,25 @@ def map_campgrounds(
         func.ST_X(Campground.location).label("lon"),
         Campground.terrain_tags,
         Campground.wildlife_tags,
+        Campground.state_code,
     ).filter(Campground.region_id == region, Campground.location.isnot(None))
-    rows = _apply_filters(query, *filters).order_by(Campground.id).all()
+    query = _apply_filters(query, *filters)
+    if state:
+        query = query.filter(Campground.state_code == state.upper())
+    query = _apply_proximity(query, near_place_ids, near_kind, near_lat, near_lon, radius_miles)
+    if avail_start and avail_end:
+        query = _apply_dates(db, query, avail_start, avail_end)
+    rows = query.order_by(Campground.id).all()
 
     items = [
         MapItem(
             id=r.id, name=r.name, lat=r.lat, lon=r.lon,
-            terrain_tags=r.terrain_tags or [], wildlife_tags=r.wildlife_tags or [],
+            terrain_tags=r.terrain_tags or [], wildlife_tags=r.wildlife_tags or [], state_code=r.state_code,
         )
         for r in rows
     ]
     result = MapList(items=items, total=len(items))
-    _map_cache[(region, *filters)] = result
+    _map_cache[(region, *filters, *search)] = result
     response.headers["X-Cache"] = "MISS"
     return result
 

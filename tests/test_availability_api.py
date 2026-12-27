@@ -144,7 +144,7 @@ def test_synced_window_with_no_rows(db):
 
 # ── Campground list and map (compiled for PostgreSQL) ──────────────────────
 
-MapRow = namedtuple("MapRow", "id name lat lon terrain_tags wildlife_tags")
+MapRow = namedtuple("MapRow", "id name lat lon terrain_tags wildlife_tags state_code", defaults=[None])
 
 
 @pytest.fixture
@@ -172,15 +172,15 @@ def test_campground_list_is_ordered_by_id(queries):
 
 def test_map_returns_the_contract_shape(queries):
     queries.rows.extend([
-        MapRow(1, "X", 30.1, -84.9, ["lake"], None),
-        MapRow(2, "Y", 31.0, -85.0, None, ["deer"]),
+        MapRow(1, "X", 30.1, -84.9, ["lake"], None, "FL"),
+        MapRow(2, "Y", 31.0, -85.0, None, ["deer"], None),
     ])
     res = client.get("/api/campgrounds/map", params={"region": "southeast"})
     assert res.status_code == 200, res.text
     assert res.json() == {
         "items": [
-            {"id": 1, "name": "X", "lat": 30.1, "lon": -84.9, "terrain_tags": ["lake"], "wildlife_tags": []},
-            {"id": 2, "name": "Y", "lat": 31.0, "lon": -85.0, "terrain_tags": [], "wildlife_tags": ["deer"]},
+            {"id": 1, "name": "X", "lat": 30.1, "lon": -84.9, "terrain_tags": ["lake"], "wildlife_tags": [], "state_code": "FL"},
+            {"id": 2, "name": "Y", "lat": 31.0, "lon": -85.0, "terrain_tags": [], "wildlife_tags": ["deer"], "state_code": None},
         ],
         "total": 2,
     }

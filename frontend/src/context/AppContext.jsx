@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
+import { conditionsFor } from '../search/params.js'
 
 const AppContext = createContext(null)
 
@@ -43,7 +44,14 @@ function setRegionInUrl(regionId) {
 
 export function AppProvider({ children }) {
   const [selectedId, setSelectedId] = useState(null)
-  const [filters, setFilters] = useState(defaultFilters)
+  const [filters, setRawFilters] = useState(defaultFilters)
+  // A search with every condition switched off is over.
+  function setFilters(update) {
+    setRawFilters((prev) => {
+      const next = typeof update === 'function' ? update(prev) : update
+      return next.search && !conditionsFor(next).length ? { ...next, search: null } : next
+    })
+  }
   const [searchCenter, setSearchCenter] = useState(null)
   const [selectedRegion, setSelectedRegionState] = useState(getRegionFromUrl)
   // mapRef is set by MapView on mount so SearchBar can call flyTo
@@ -98,6 +106,11 @@ export function AppProvider({ children }) {
     })
   }
 
+  // Switch off one condition of the current search.
+  function removeCondition(id) {
+    setFilters((prev) => conditionsFor(prev).find((c) => c.id === id)?.without ?? prev)
+  }
+
   function clearSearch() {
     setFilters(withoutSearch)
   }
@@ -109,7 +122,7 @@ export function AppProvider({ children }) {
   return (
     <AppContext.Provider value={{
       selectedId, setSelectedId,
-      filters, setFilter, toggleTag, applySearch, clearSearch, clearFilters,
+      filters, setFilter, toggleTag, applySearch, removeCondition, clearSearch, clearFilters,
       searchCenter, setSearchCenter,
       selectedRegion, setSelectedRegion,
       mapRef,

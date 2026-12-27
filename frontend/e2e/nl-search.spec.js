@@ -33,10 +33,11 @@ async function setup(page, interpret) {
   const campgroundQueries = []
   page.on('request', (req) => {
     const url = new URL(req.url())
-    if (url.pathname === '/api/campgrounds') campgroundQueries.push(url.searchParams)
+    if (url.pathname === '/api/campgrounds/map') campgroundQueries.push(url.searchParams)
   })
   await page.goto('/?region=southeast')
   await expect(page.getByPlaceholder(PLACEHOLDER)).toBeVisible()
+  await expect(page.getByTestId('map-overlay')).toHaveCount(0)
   return { interpretRequests, campgroundQueries }
 }
 
@@ -74,7 +75,7 @@ test('shows chips, lets you remove one, and applies the rest', async ({ page }) 
 
   // The place is sent as a distance filter across the whole region.
   await expect
-    .poll(() => campgroundQueries.some((q) => q.get('near_lat') === '35.5951' && q.get('radius_miles') === '25' && !q.get('bbox')))
+    .poll(() => campgroundQueries.some((q) => q.get('near_lat') === '35.5951' && q.get('radius_miles') === '25'))
     .toBe(true)
   await expect(page.getByRole('region', { name: 'Search results' })).toBeVisible()
 })
@@ -105,10 +106,12 @@ test('a removed place is not searched, and selected filters are kept', async ({ 
 
 test('a search with no matches says so and offers what to drop', async ({ page }) => {
   await setup(page, ok(INTERPRETED))
-  await page.route((url) => url.pathname === '/api/campgrounds', (route) => {
+  await page.route((url) => url.pathname === '/api/campgrounds/map', (route) => {
     const q = new URL(route.request().url()).searchParams
-    const total = q.get('terrain_tags') ? 0 : 3
-    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items: [], total }) })
+    const items = q.get('terrain_tags')
+      ? []
+      : [1, 2, 3].map((id) => ({ id, name: `Camp ${id}`, lat: 35 + id / 10, lon: -83, terrain_tags: [], wildlife_tags: [], state_code: 'NC' }))
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items, total: items.length }) })
   })
   await page.getByPlaceholder(PLACEHOLDER).fill('near a lake')
   await page.getByPlaceholder(PLACEHOLDER).press('Enter')
@@ -168,6 +171,26 @@ test('filters can still be opened on a phone while results are showing', async (
   // click() fails if another element covers the button.
   await page.getByRole('button', { name: 'Toggle filters' }).click({ timeout: 5000 })
   await page.getByRole('button', { name: 'Electricity' }).click({ timeout: 5000 })
+})
+
+test('switching search filters off in the sidebar zooms back out, then ends the search', async ({ page }) => {
+  await setup(page, ok({ ...INTERPRETED, filters: { ...INTERPRETED.filters, has_showers: false, terrain_tags: [] } }))
+  const view = () => page.evaluate(() => window.__campscoutMap.getZoom())
+  await expect.poll(view).toBeGreaterThan(0)
+  await page.waitForTimeout(1000)
+  const start = await view()
+
+  await page.getByPlaceholder(PLACEHOLDER).fill('pets near Asheville')
+  await page.getByPlaceholder(PLACEHOLDER).press('Enter')
+  await page.getByRole('button', { name: 'Yes, show results' }).click()
+  await expect.poll(view, { timeout: 10_000 }).toBeGreaterThan(start + 0.25)
+
+  await page.getByRole('button', { name: 'Turn off Within 25 miles of Asheville' }).click()
+  await expect(page.getByRole('region', { name: 'Search results' })).toBeVisible()
+  await page.getByRole('button', { name: 'Turn off Pets allowed' }).click()
+
+  await expect(page.getByRole('region', { name: 'Search results' })).toHaveCount(0)
+  await expect.poll(view, { timeout: 10_000 }).toBeCloseTo(start, 1)
 })
 
 for (const [status, detail] of [

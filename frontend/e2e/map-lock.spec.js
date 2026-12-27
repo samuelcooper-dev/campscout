@@ -107,6 +107,8 @@ async function openSoutheast(page) {
       return s !== null && s.minZoom > 0 && Math.abs(s.zoom - s.minZoom) < EPS
     }, { timeout: 15_000 })
     .toBe(true)
+  // The loading overlay blocks the mouse until the markers are drawn.
+  await expect(page.getByTestId('map-overlay')).toHaveCount(0)
 }
 
 async function settle(page, predicate, timeout = 6000) {

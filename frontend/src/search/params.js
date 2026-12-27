@@ -1,6 +1,3 @@
-const pad = (n) => String(n).padStart(2, '0')
-const isoDay = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
-
 export const AMENITY_LABELS = {
   has_electricity: 'Electricity',
   has_showers: 'Showers',
@@ -15,19 +12,6 @@ export const capitalize = (text) => text.charAt(0).toUpperCase() + text.slice(1)
 export function placeLabel(place) {
   if (place.state) return `In ${place.label}`
   return `Within ${place.radius_miles} miles of ${place.label}`
-}
-
-// Request parameters for the filters. Dates and place only apply to a search.
-export function queryFor(filters) {
-  const { search, availStart, availEnd, ...rest } = filters
-  if (!search) return rest
-  const dated = availStart && availEnd
-  return {
-    ...rest,
-    place: search.place,
-    avail_start: dated ? isoDay(availStart) : undefined,
-    avail_end: dated ? isoDay(availEnd) : undefined,
-  }
 }
 
 // Each condition narrowing the results, with the filters that would remain without it.

@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { conditionsFor } from '../../search/params.js'
 import DatePicker from 'react-datepicker'
 import 'react-datepicker/dist/react-datepicker.css'
 import { useApp } from '../../context/AppContext.jsx'
@@ -6,7 +7,7 @@ import { WILDLIFE_TAGS, LANDSCAPE_TAGS, ACTIVITY_TAGS } from '../../constants/ta
 import { WILDLIFE_LEGEND, primaryWildlifeGroup } from '../../emblems/wildlifeEmblems.js'
 import { TERRAIN_LEGEND } from '../../emblems/terrainColors.js'
 import { ACTIVITY_LEGEND } from '../../emblems/activityEmblems.js'
-import { ChevronIcon } from '../shared/Icons.jsx'
+import { ChevronIcon, CloseIcon } from '../shared/Icons.jsx'
 import { useSyncedThrough } from '../../hooks/useAvailability.js'
 import { addDays, formatDay, parseDay, toDay } from '../DetailPanel/dates.js'
 import styles from './FilterPanelNew.module.css'
@@ -27,8 +28,18 @@ const ALL_AMENITIES = [
 ]
 
 export function FilterPanelNew({ open = true }) {
-  const { filters, setFilter, toggleTag, clearFilters } = useApp()
+  const { filters, setFilter, toggleTag, clearFilters, removeCondition } = useApp()
   const [advancedOpen, setAdvancedOpen] = useState(false)
+
+  // Open the advanced section when a search switches on something inside it.
+  const [seenSearch, setSeenSearch] = useState(null)
+  if (filters.search !== seenSearch) {
+    setSeenSearch(filters.search)
+    const added = filters.search?.added
+    if (added && (added.has_toilets || added.wildlife_tags?.length || added.terrain_tags?.length || added.activity_tags?.length)) {
+      setAdvancedOpen(true)
+    }
+  }
 
   // Nights can only be picked where there is data. The departure day is not a
   // night, so it may be one day later.
@@ -55,6 +66,28 @@ export function FilterPanelNew({ open = true }) {
           Clear all
         </button>
       </div>
+
+      {filters.search && (
+        <div className={styles.quickSection}>
+          <div className={styles.quickLabel}>
+            <span>Applied search</span>
+          </div>
+          <div className={styles.amenityChips}>
+            {conditionsFor(filters).map(({ id, label }) => (
+              <button
+                key={id}
+                className={`${styles.chip} ${styles.chipActive}`}
+                onClick={() => removeCondition(id)}
+                type="button"
+                aria-label={`Turn off ${label}`}
+              >
+                <span className={styles.chipLabel}>{label}</span>
+                <CloseIcon size={12} />
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Quick filters, always visible */}
       <div className={styles.quickSection}>

@@ -1,0 +1,73 @@
+.overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 1100; /* above Leaflet's controls */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-md);
+  background: rgba(232, 223, 200, 0.6);
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-md);
+  max-width: 320px;
+  padding: var(--space-lg);
+  text-align: center;
+  background: var(--color-bg);
+  color: var(--color-text);
+  border: var(--border-width-thick) solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+}
+
+.progress {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
+.title {
+  font-weight: 700;
+}
+
+.detail {
+  font-size: var(--text-sm);
+}
+
+.spinner {
+  width: 32px;
+  height: 32px;
+  border: 3px solid var(--color-border);
+  border-top-color: var(--color-primary);
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner { animation: none; }
+}
+
+.retry {
+  min-width: 120px;
+  min-height: 44px;
+  padding: var(--space-sm) var(--space-lg);
+  background: var(--color-primary);
+  color: #fff;
+  font-weight: 600;
+  border: none;
+  border-radius: var(--radius-md);
+}
+
+.retry:focus-visible {
+  outline: 3px solid var(--color-info);
+  outline-offset: 2px;
+}

@@ -1,59 +1,23 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import L from 'leaflet'
+import 'leaflet/dist/leaflet.css'
 import {
-  MapContainer, TileLayer, Marker, Tooltip,
+  MapContainer, TileLayer, Marker, Tooltip, Pane,
   LayersControl, GeoJSON, useMapEvents, useMap,
 } from 'react-leaflet'
-import MarkerClusterGroup from 'react-leaflet-cluster'
-import './clusterZoomFix.js'
 import { useApp } from '../../context/AppContext.jsx'
-import { primaryWildlifeGroup, getWildlifeIconInner } from '../../emblems/wildlifeEmblems.js'
-import { primaryTerrainColor } from '../../emblems/terrainColors.js'
 import { SE_FEATURES, FEATURE_CODES } from '../../data/seFeatures.js'
+import { CampgroundMarkers } from './CampgroundMarkers.jsx'
 import { FreshnessBadge } from './FreshnessBadge.jsx'
 import { MapLegend } from './MapLegend.jsx'
-import { isInsideBbox, isInsideShape, lockBoundsFor, useRegionShape } from './regionShape.js'
+import { MapOverlay } from './MapOverlay.jsx'
+import { RegionContainment } from './RegionContainment.jsx'
+import { isInsideShape, lockBoundsFor, useRegionShape } from './regionShape.js'
 import styles from './MapView.module.css'
 
-// Default center (Atlanta), replaced when a region is selected
+// Used only if the URL names a region we have no bounds for.
 const DEFAULT_CENTER = [33.7490, -84.3880]
 const DEFAULT_ZOOM = 7
-
-// Campground marker (single SVG, no overflow issues)
-function makeCampgroundSVG(fill, terrainColor, wildlifeIconInner, opacity = 1) {
-  const ring = terrainColor
-    ? `<circle cx="16" cy="18" r="17" fill="none" stroke="${terrainColor}" stroke-width="3.5" opacity="${opacity * 0.88}"/>`
-    : ''
-
-  const badge = wildlifeIconInner
-    ? `<circle cx="33" cy="-6" r="9" fill="#2c1f0e" stroke="#c8a870" stroke-width="1.4" opacity="${opacity}"/>
-       <g transform="translate(33,-6) scale(0.58) translate(-12,-12)" fill="#e09050" opacity="${opacity}">${wildlifeIconInner}</g>`
-    : ''
-
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-6 -14 44 52" width="44" height="52" opacity="${opacity}">
-    ${ring}
-    <polygon points="16,2 30,28 2,28" fill="${fill}" stroke="#2c1f0e" stroke-width="1.6" stroke-linejoin="round"/>
-    <line x1="2" y1="28" x2="30" y2="28" stroke="#2c1f0e" stroke-width="2"/>
-    <path d="M10,28 Q16,20 22,28" fill="rgba(44,31,14,0.72)"/>
-    ${badge}
-  </svg>`
-}
-
-function makeCampgroundIcon(cg, isSelected) {
-  const fill = isSelected ? '#2e6b2e' : '#5a5a5a'
-  const opacity = isSelected ? 1.0 : 0.4 // unselected markers are faded
-  const terrainColor = primaryTerrainColor(cg.terrain_tags)
-  const wildlifeGroup = primaryWildlifeGroup(cg.wildlife_tags)
-  const wildlifeInner = wildlifeGroup ? getWildlifeIconInner(wildlifeGroup) : null
-
-  return L.divIcon({
-    html: makeCampgroundSVG(fill, terrainColor, wildlifeInner, opacity),
-    className: 'campground-marker',
-    iconSize: [44, 52],
-    iconAnchor: [22, 48],
-    popupAnchor: [0, -48],
-  })
-}
 
 // Feature marker (national forest / park)
 function makeFeatureIcon(type) {
@@ -75,24 +39,27 @@ function makeFeatureIcon(type) {
   })
 }
 
-// Feature layer
-function FeatureLayer({ minZoom = 7 }) {
-  const [zoom, setZoom] = useState(DEFAULT_ZOOM)
-  useMapEvents({ zoomend: (e) => setZoom(e.target.getZoom()) })
-  if (zoom < minZoom) return null
+// Feature layer. Its own pane, below the marker pane, so these badges never
+// cover campgrounds or clusters.
+const FEATURES = SE_FEATURES.map((f) => ({ ...f, position: [f.lat, f.lon], icon: makeFeatureIcon(f.type) }))
 
-  return SE_FEATURES.map((f) => (
-    <Marker
-      key={f.id}
-      position={[f.lat, f.lon]}
-      icon={makeFeatureIcon(f.type)}
-    >
-      <Tooltip permanent={false} direction="top" offset={[0, -18]}>
-        <span style={{ fontWeight: 600, fontSize: 13 }}>{f.name}</span>
-      </Tooltip>
-    </Marker>
-  ))
-}
+const FeatureLayer = memo(function FeatureLayer({ minZoom = 7 }) {
+  const map = useMap()
+  const [zoom, setZoom] = useState(() => map.getZoom() ?? DEFAULT_ZOOM)
+  useMapEvents({ zoomend: () => setZoom(map.getZoom()) })
+
+  return (
+    <Pane name="features" style={{ zIndex: 450 }}>
+      {zoom >= minZoom && FEATURES.map((f) => (
+        <Marker key={f.id} position={f.position} icon={f.icon} pane="features">
+          <Tooltip permanent={false} direction="top" offset={[0, -18]}>
+            <span style={{ fontWeight: 600, fontSize: 13 }}>{f.name}</span>
+          </Tooltip>
+        </Marker>
+      ))}
+    </Pane>
+  )
+})
 
 // Region overlay
 // Everything outside the region is covered by a flat neutral mask. The mask is
@@ -102,9 +69,12 @@ const MASK_STYLE = { stroke: false, fillColor: '#58584f', fillOpacity: 0.8 }
 const INNER_BORDER_STYLE = { fill: false, color: '#3b2a14', weight: 1, opacity: 0.18 }
 const OUTLINE_STYLE = { fill: false, color: '#3b2a14', weight: 2, opacity: 1 }
 
-// Fallback when the state boundaries cannot be loaded: mask the bounding box.
-function bboxMask(bbox) {
-  const { min_lat, min_lon, max_lat, max_lon } = bbox
+// Fallback when the outline cannot be loaded: mask outside the bounds.
+function boundsMask(bounds) {
+  const w = bounds.getWest()
+  const s = bounds.getSouth()
+  const e = bounds.getEast()
+  const n = bounds.getNorth()
   return {
     type: 'Feature',
     properties: {},
@@ -112,30 +82,28 @@ function bboxMask(bbox) {
       type: 'Polygon',
       coordinates: [
         [[-180, -85], [180, -85], [180, 85], [-180, 85], [-180, -85]],
-        [[min_lon, min_lat], [min_lon, max_lat], [max_lon, max_lat], [max_lon, min_lat], [min_lon, min_lat]],
+        [[w, s], [w, n], [e, n], [e, s], [w, s]],
       ],
     },
   }
 }
 
-function RegionOverlay({ regionData, shape, failed }) {
-  if (!regionData?.bbox) return null
-
+function RegionOverlay({ regionId, bounds, shape, failed }) {
   if (shape) {
     return (
       <>
-        <GeoJSON key={`${regionData.id}-mask`} data={shape.mask} style={MASK_STYLE} interactive={false} />
-        <GeoJSON key={`${regionData.id}-inner`} data={shape.members} style={INNER_BORDER_STYLE} interactive={false} />
-        <GeoJSON key={`${regionData.id}-outline`} data={shape.outline} style={OUTLINE_STYLE} interactive={false} />
+        <GeoJSON key={`${regionId}-mask`} data={shape.mask} style={MASK_STYLE} interactive={false} />
+        <GeoJSON key={`${regionId}-inner`} data={shape.members} style={INNER_BORDER_STYLE} interactive={false} />
+        <GeoJSON key={`${regionId}-outline`} data={shape.outline} style={OUTLINE_STYLE} interactive={false} />
       </>
     )
   }
 
-  if (failed) {
+  if (failed && bounds) {
     return (
       <GeoJSON
-        key={`${regionData.id}-bbox-mask`}
-        data={bboxMask(regionData.bbox)}
+        key={`${regionId}-bounds-mask`}
+        data={boundsMask(bounds)}
         style={MASK_STYLE}
         interactive={false}
       />
@@ -212,23 +180,25 @@ function RegionLock({ bounds, onFitLevel }) {
 }
 
 // Map helpers
-function BboxTracker({ onBboxChange }) {
+
+// The legend, freshness badge and phone filter button sit above the attribution,
+// which wraps to several lines on a narrow map. The height is set on the root
+// element because the filter button is outside the map.
+function AttributionSpace() {
   const map = useMap()
-  const firedRef = useRef(false)
-
   useEffect(() => {
-    if (firedRef.current) return
-    firedRef.current = true
-    const b = map.getBounds()
-    onBboxChange([b.getWest(), b.getSouth(), b.getEast(), b.getNorth()].join(','))
-  }, [map, onBboxChange])
-
-  useMapEvents({
-    moveend(e) {
-      const b = e.target.getBounds()
-      onBboxChange([b.getWest(), b.getSouth(), b.getEast(), b.getNorth()].join(','))
-    },
-  })
+    const attribution = map.attributionControl?.getContainer()
+    const root = document.documentElement
+    if (!attribution) return undefined
+    const observer = new ResizeObserver(() => {
+      root.style.setProperty('--attribution-height', `${attribution.offsetHeight}px`)
+    })
+    observer.observe(attribution)
+    return () => {
+      observer.disconnect()
+      root.style.removeProperty('--attribution-height')
+    }
+  }, [map])
   return null
 }
 
@@ -244,7 +214,7 @@ function MapRefSetter() {
 }
 
 // Moves the map to a searched place, unless the place is outside the region.
-function SearchCenterWatcher({ regionData, shape, onOutside }) {
+function SearchCenterWatcher({ regionName, bounds, shape, onOutside }) {
   const map = useMap()
   const { searchCenter } = useApp()
   const handledRef = useRef(null)
@@ -256,50 +226,58 @@ function SearchCenterWatcher({ regionData, shape, onOutside }) {
     const { lat, lon } = searchCenter
     let inside = true
     if (shape) inside = isInsideShape(shape, lat, lon)
-    else if (regionData?.bbox) inside = isInsideBbox(regionData.bbox, lat, lon)
+    else if (bounds) inside = bounds.contains([lat, lon])
 
     if (!inside) {
-      onOutside(regionData?.name ?? 'region')
+      onOutside(regionName ?? 'region')
       return
     }
     map.flyTo([lat, lon], Math.max(10, map.getMinZoom()))
-  }, [searchCenter, map, regionData, shape, onOutside])
+  }, [searchCenter, map, regionName, bounds, shape, onOutside])
   return null
 }
 
-// Show every search result once they arrive.
-function ResultsFitter({ fitTo, campgrounds }) {
+// Show every search result, and go back to the whole region when the search ends.
+function ResultsFitter({ fitKey, campgrounds, bounds }) {
   const map = useMap()
+  const { filters } = useApp()
+  const searching = Boolean(filters.search)
   const fittedRef = useRef(null)
 
   useEffect(() => {
-    if (!fitTo || fittedRef.current === fitTo) return
-    fittedRef.current = fitTo
-    const points = campgrounds
-      .filter((cg) => cg.location?.lat != null && cg.location?.lon != null)
-      .map((cg) => [cg.location.lat, cg.location.lon])
-    if (points.length) map.flyToBounds(points, { padding: [40, 40], maxZoom: 11 })
-  }, [fitTo, campgrounds, map])
+    // Opening or closing the results panel resizes the map. Move only after
+    // that has been handled, or it stops the animation partway.
+    let move
+    if (!searching) {
+      if (fittedRef.current && bounds) {
+        move = () => { fittedRef.current = null; map.flyToBounds(bounds) }
+      }
+    } else if (fitKey && fittedRef.current !== fitKey) {
+      const points = campgrounds.map((cg) => [cg.lat, cg.lon])
+      move = () => {
+        fittedRef.current = fitKey
+        if (points.length) map.flyToBounds(points, { padding: [40, 40], maxZoom: 11 })
+        else if (bounds) map.flyToBounds(bounds)
+      }
+    }
+    if (!move) return undefined
+    const timer = setTimeout(move, 150)
+    return () => clearTimeout(timer)
+  }, [searching, fitKey, campgrounds, bounds, map])
   return null
 }
 
 // Main component
-export function MapView({ campgrounds, syncStatus, onBboxChange, regionData, fitTo }) {
+export function MapView({ regionId, regionName, campgrounds, loaded, error, onRetry, syncStatus, fitKey }) {
   const { selectedId, setSelectedId } = useApp()
-  const { shape, ready, failed } = useRegionShape(regionData)
+  const lockBounds = useMemo(() => lockBoundsFor(regionId), [regionId])
+  const { shape, failed } = useRegionShape(regionId)
   const [notice, setNotice] = useState('')
-  // The cluster plugin fixes its top level from the map's minZoom when the
-  // group is created. The lock raises or lowers minZoom afterwards (and again on
-  // resize), so the group is remounted whenever the whole-number fit level moves.
   const [fitLevel, setFitLevel] = useState(null)
+  const [drawnRegion, setDrawnRegion] = useState(null)
 
-  const lockBounds = useMemo(
-    () => (ready ? lockBoundsFor(regionData, shape) : null),
-    [ready, regionData, shape]
-  )
-
-  const showOutsideNotice = useCallback((regionName) => {
-    setNotice(`That location is outside the ${regionName}.`)
+  const showOutsideNotice = useCallback((name) => {
+    setNotice(`That location is outside the ${name}.`)
   }, [])
 
   useEffect(() => {
@@ -308,15 +286,26 @@ export function MapView({ campgrounds, syncStatus, onBboxChange, regionData, fit
     return () => clearTimeout(timer)
   }, [notice])
 
-  const validCampgrounds = campgrounds.filter(
-    (cg) => cg.location?.lat != null && cg.location?.lon != null
-  )
+  // The markers add themselves in effects that run before this one. Wait for
+  // the frame that paints them before lifting the overlay.
+  useEffect(() => {
+    if (!loaded) return undefined
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => setDrawnRegion(regionId))
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [loaded, regionId])
+
+  // Created already fitted to the region, so no tiles are fetched for a view
+  // that is about to be replaced. Only read when the map is first created.
+  const initialView = lockBounds
+    ? { bounds: lockBounds }
+    : { center: DEFAULT_CENTER, zoom: DEFAULT_ZOOM }
 
   return (
     <div className={styles.mapWrapper}>
       <MapContainer
-        center={DEFAULT_CENTER}
-        zoom={DEFAULT_ZOOM}
+        {...initialView}
         className={styles.map}
         zoomControl={true}
         zoomSnap={0.25}
@@ -342,45 +331,30 @@ export function MapView({ campgrounds, syncStatus, onBboxChange, regionData, fit
           </LayersControl.BaseLayer>
         </LayersControl>
 
-        <BboxTracker onBboxChange={onBboxChange} />
         <MapRefSetter />
-        <ResultsFitter fitTo={fitTo} campgrounds={campgrounds} />
+        <AttributionSpace />
+        <ResultsFitter fitKey={fitKey} campgrounds={campgrounds} bounds={lockBounds} />
         <RegionLock bounds={lockBounds} onFitLevel={setFitLevel} />
+        <RegionContainment shape={shape} campgrounds={campgrounds} />
         <SearchCenterWatcher
-          regionData={regionData}
+          regionName={regionName}
+          bounds={lockBounds}
           shape={shape}
           onOutside={showOutsideNotice}
         />
 
-        <RegionOverlay regionData={regionData} shape={shape} failed={failed} />
+        <RegionOverlay regionId={regionId} bounds={lockBounds} shape={shape} failed={failed} />
 
         {/* National forests + parks feature markers */}
         <FeatureLayer minZoom={6} />
 
         {/* Campground cluster + tent markers */}
-        <MarkerClusterGroup
-          key={`clusters-${fitLevel}`}
-          chunkedLoading
-          iconCreateFunction={(cluster) => L.divIcon({
-            html: `<div class="${styles.cluster}">${cluster.getChildCount()}</div>`,
-            className: '',
-            iconSize: [36, 36],
-          })}
-        >
-          {validCampgrounds.map((cg) => (
-            <Marker
-              key={cg.id}
-              position={[cg.location.lat, cg.location.lon]}
-              icon={makeCampgroundIcon(cg, cg.id === selectedId)}
-              eventHandlers={{ click: () => setSelectedId(cg.id) }}
-              title={cg.name}
-            >
-              <Tooltip direction="top" offset={[0, -50]} opacity={0.95}>
-                {cg.name}
-              </Tooltip>
-            </Marker>
-          ))}
-        </MarkerClusterGroup>
+        <CampgroundMarkers
+          campgrounds={campgrounds}
+          selectedId={selectedId}
+          onSelect={setSelectedId}
+          fitLevel={fitLevel}
+        />
       </MapContainer>
 
       <div className={styles.noticeSlot} role="status" aria-live="polite">
@@ -389,6 +363,8 @@ export function MapView({ campgrounds, syncStatus, onBboxChange, regionData, fit
 
       <MapLegend />
       <FreshnessBadge status={syncStatus} />
+
+      {(error || drawnRegion !== regionId) && <MapOverlay error={error} onRetry={onRetry} />}
     </div>
   )
 }
