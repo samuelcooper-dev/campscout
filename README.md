@@ -205,7 +205,7 @@ cd frontend && npm install && npm run dev
 
 ## Data freshness
 
-- **Availability** (`.github/workflows/availability-sync.yml`) — Southeast, at 06:00 and 14:00 UTC. It stops starting new campgrounds after 60 minutes (`AVAILABILITY_TIME_BUDGET_MIN`) and the next run continues with the stalest. Requests are paced at `RECGOV_REQUESTS_PER_SECOND` (0.5 in this workflow, default 2). A campground is marked fresh only when every month was fetched.
+- **Availability** (`.github/workflows/availability-sync.yml`) — Southeast, at 06:00 and 14:00 UTC. It stops starting new campgrounds after 60 minutes (`AVAILABILITY_TIME_BUDGET_MIN`) and the next run continues with the stalest. Requests are paced at `RECGOV_REQUESTS_PER_SECOND` (0.5 in this workflow, default 2), and an availability request is tried up to 8 times when rate limited. A full run of 378 campgrounds took about 50 minutes on 2026-12-28, with no failures. A campground is marked fresh only when every month was fetched.
 - **Weather and alerts** (`.github/workflows/conditions-sync.yml`) — Southeast, every 6 hours. Weather is fetched once per NOAA grid.
 - **Weekly metadata** (`.github/workflows/weekly-metadata.yml`) — campgrounds, campsites, NPS data and tags for all 6 regions, Sundays at 03:00 UTC.
 - **Run status** — each run is `success` with up to 5% of its items failed, `partial` above that, and `failed` above 50% or when nothing succeeded. Counts and coverage are stored in `pipeline_runs` and printed in the run summary.
