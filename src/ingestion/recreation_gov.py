@@ -46,6 +46,8 @@ DEFAULT_REGIONS = ["southeast"]
 PAGE_SIZE = 50
 MONTHS_AHEAD = 3  # rolling 90-day window
 AVAILABILITY_MIN_AGE_HOURS = 12
+# More than the default, so a campground can sit out a longer rate-limit block.
+AVAILABILITY_ATTEMPTS = 8
 
 
 def _requests_per_second() -> float:
@@ -212,6 +214,7 @@ def ingest_availability(
             data = _get(
                 client,
                 f"{AVAIL_URL}/{facility_id}/month",
+                attempts=AVAILABILITY_ATTEMPTS,
                 params={"start_date": f"{month.isoformat()}T00:00:00.000Z"},
             )
             if not isinstance(data.get("campsites"), dict):

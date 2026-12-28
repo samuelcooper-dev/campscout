@@ -12,7 +12,8 @@ Top-level Prefect orchestrator for CampScout: three scheduled jobs.
 Each job is recorded in pipeline_runs under its own kind, with per-source counts
 and coverage. A run is "success" with up to 5% of its items failed, "partial"
 above that, and "failed" above 50% or when nothing succeeded. The process exits
-non-zero unless the run is "success", so the workflow fails and opens an issue.
+non-zero if the run or any one source in it is "failed", so the workflow fails and
+opens an issue; any other "partial" run shows as a warning on the workflow run.
 
 Run standalone:
     python -m src.flows.pipeline --job availability --region southeast
@@ -87,6 +88,10 @@ class _Run:
             self.sources[source] = {**counts, "status": source_status(counts["ok"], counts["failed"])}
 
     def finish(self) -> str:
+        """
+        Record and log the run. Returns the status that decides the exit code: "failed"
+        if any one source failed, even when the run is recorded as "partial".
+        """
         status = run_status(self.sources)
         counts: dict = {"sources": self.sources, "duration_seconds": round(time.monotonic() - self.started)}
         try:
@@ -102,6 +107,8 @@ class _Run:
                 source, c["ok"], c["failed"], c.get("not_started", 0), c["status"],
             )
         log.info("  coverage: %s", counts.get("coverage", "unavailable"))
+        if any(c["status"] == "failed" for c in self.sources.values()):
+            return "failed"
         return status
 
 
@@ -168,7 +175,10 @@ def main(argv: list[str] | None = None) -> int:
         status = conditions_job(args.region)
     else:
         status = availability_job(args.region)
-    return 0 if status == "success" else 1
+    if status == "partial":
+        # GitHub Actions shows this line as a warning on the run.
+        print(f"::warning::The {args.job} run was partial; see the run summary.", flush=True)
+    return 1 if status == "failed" else 0
 
 
 if __name__ == "__main__":

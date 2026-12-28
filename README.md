@@ -33,7 +33,7 @@ Recreation.gov tells you if a site is available. It doesn't tell you what wildli
 - **7-day weather** — NOAA forecasts pulled per campground, cached and served without hitting the API on every request
 - **Structured tags** — wildlife, landscape, and activity tags extracted from freeform NPS descriptions using keyword extraction, so you can actually filter by "bear country" or "waterfall"
 - **Search in plain language** — type "dog friendly with showers near a lake close to Asheville" and the search bar turns it into filters you can review and edit before applying
-- **Automated pipeline** — GitHub Actions runs three jobs on their own schedules and opens an issue if a run fails or is partial. The database keeps only current data: past dates and already-processed raw rows are deleted
+- **Automated pipeline** — GitHub Actions runs three jobs on their own schedules and opens an issue if a run fails. The database keeps only current data: past dates and already-processed raw rows are deleted
 
 ---
 
@@ -205,11 +205,11 @@ cd frontend && npm install && npm run dev
 
 ## Data freshness
 
-- **Availability** (`.github/workflows/availability-sync.yml`) — Southeast, at 06:00 and 14:00 UTC. It stops starting new campgrounds after 30 minutes (`AVAILABILITY_TIME_BUDGET_MIN`) and the next run continues with the stalest. Requests are paced at `RECGOV_REQUESTS_PER_SECOND` (default 2). A campground is marked fresh only when every month was fetched.
+- **Availability** (`.github/workflows/availability-sync.yml`) — Southeast, at 06:00 and 14:00 UTC. It stops starting new campgrounds after 60 minutes (`AVAILABILITY_TIME_BUDGET_MIN`) and the next run continues with the stalest. Requests are paced at `RECGOV_REQUESTS_PER_SECOND` (0.5 in this workflow, default 2). A campground is marked fresh only when every month was fetched.
 - **Weather and alerts** (`.github/workflows/conditions-sync.yml`) — Southeast, every 6 hours. Weather is fetched once per NOAA grid.
 - **Weekly metadata** (`.github/workflows/weekly-metadata.yml`) — campgrounds, campsites, NPS data and tags for all 6 regions, Sundays at 03:00 UTC.
 - **Run status** — each run is `success` with up to 5% of its items failed, `partial` above that, and `failed` above 50% or when nothing succeeded. Counts and coverage are stored in `pipeline_runs` and printed in the run summary.
-- **Failure alert** — if a run is partial or failed, the workflow opens a GitHub issue.
+- **Failure alert** — if a run fails or times out, the workflow opens a GitHub issue. A partial run shows a warning instead.
 - **Only current data is kept** — past availability and weather rows are pruned, and raw API rows are deleted once transformed. `scripts/cleanup_stale_data.py` (dry run by default) removes what older runs left behind.
 - **Last sync time** — the map shows "Data as of Xh ago", read from `GET /api/status`, which reports the last successful availability run from the `pipeline_runs` table. After 36 hours, or if no sync is recorded, it says "Data may be out of date".
 

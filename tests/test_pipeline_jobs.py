@@ -60,8 +60,8 @@ def failing_for(facility_ids):
 @pytest.mark.parametrize("failing,expected,exit_code", [
     (0, "success", 0),
     (1, "success", 0),    # 5% of 20
-    (2, "partial", 1),
-    (10, "partial", 1),   # exactly half
+    (2, "partial", 0),
+    (10, "partial", 0),   # exactly half
     (11, "failed", 1),
     (20, "failed", 1),
 ])

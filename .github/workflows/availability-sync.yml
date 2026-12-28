@@ -20,7 +20,7 @@ permissions:
 jobs:
   availability-southeast:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 75
 
     steps:
       - uses: actions/checkout@v6
@@ -37,7 +37,8 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           RECREATION_GOV_API_KEY: ${{ secrets.RECREATION_GOV_API_KEY }}
-          AVAILABILITY_TIME_BUDGET_MIN: '30'
+          AVAILABILITY_TIME_BUDGET_MIN: '60'
+          RECGOV_REQUESTS_PER_SECOND: '0.5'
           PREFECT_API_URL: ""
 
       - name: Open an issue if the sync failed
@@ -49,4 +50,4 @@ jobs:
           gh issue create \
             --repo "${{ github.repository }}" \
             --title "Availability sync failed" \
-            --body "The availability sync failed, was partial or timed out. Run: ${RUN_URL}"
+            --body "The availability sync failed or timed out. Run: ${RUN_URL}"
